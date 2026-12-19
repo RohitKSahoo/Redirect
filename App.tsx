@@ -22,6 +22,7 @@ import { SETTINGS_REGISTRY } from './src/data/settingsRegistry';
 import { SettingCategory, SettingItem, DeviceContext, UserPreferences, KeySoundProfile } from './src/types';
 import { SoundProvider } from './src/context/SoundContext';
 import { Header } from './src/components/Header';
+import { AnimatedSplashOverlay } from './src/components/AnimatedSplashOverlay';
 import { BankingSwitchModule } from './src/components/BankingSwitchModule';
 import { SearchBar } from './src/components/SearchBar';
 import { StarredCarousel } from './src/components/StarredCarousel';
@@ -31,11 +32,13 @@ import { IntentErrorModal } from './src/components/IntentErrorModal';
 import { AddCustomSettingModal } from './src/components/AddCustomSettingModal';
 import { QuickTileAssignModal } from './src/components/QuickTileAssignModal';
 import { CardActionsModal } from './src/components/CardActionsModal';
+import { UpdateModal } from './src/components/UpdateModal';
 import { StealthShieldScreen } from './src/screens/StealthShieldScreen';
 import { launchSettingsIntent } from './src/services/intentService';
 import { getDeviceContext } from './src/services/deviceService';
 import { StorageService } from './src/services/storageService';
 import { NativeBridge } from './src/services/nativeBridgeService';
+import { UpdaterService, UpdateInfo } from './src/services/updaterService';
 
 const FILTER_CHIPS: { key: SettingCategory; label: string }[] = [
   { key: 'all', label: 'ALL' },
@@ -77,6 +80,7 @@ export default function App() {
     'notification_access',
   ]);
   const [hasLoadedStorage, setHasLoadedStorage] = useState(false);
+  const [showSplash, setShowSplash] = useState(true);
   const [hapticsEnabled, setHapticsEnabled] = useState(true);
   const [soundProfile, setSoundProfileState] = useState<KeySoundProfile>('thock');
   const [soundVolume, setSoundVolumeState] = useState(0.8);
@@ -98,6 +102,8 @@ export default function App() {
   const [quickTileTargetItem, setQuickTileTargetItem] = useState<SettingItem | null>(null);
   const [cardActionsModalVisible, setCardActionsModalVisible] = useState(false);
   const [cardActionsTargetItem, setCardActionsTargetItem] = useState<SettingItem | null>(null);
+  const [updateModalVisible, setUpdateModalVisible] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
 
   const deviceContext: DeviceContext = useMemo(() => getDeviceContext(), []);
 
@@ -131,14 +137,58 @@ export default function App() {
     });
   }, []);
 
-  // Refresh direct toggle states when app returns to foreground
+  // Refresh direct toggle states & auto-resume pending APK install on foreground resume
   useEffect(() => {
     const sub = AppState.addEventListener('change', nextState => {
       if (nextState === 'active') {
         setToggleRefreshTick(t => t + 1);
+        UpdaterService.getPendingApkPath().then(async pendingPath => {
+          if (!pendingPath) return;
+          const canInstall = await UpdaterService.canRequestPackageInstalls();
+          if (canInstall) {
+            await UpdaterService.installApk(pendingPath);
+          }
+        }).catch(() => {});
       }
     });
     return () => sub.remove();
+  }, []);
+
+  // GitHub Releases updater: cleanup old APKs, schedule daily JobScheduler, startup & notification checks
+  useEffect(() => {
+    let mounted = true;
+    const runStartupUpdateCheck = async () => {
+      await UpdaterService.cleanupOldApks();
+      await UpdaterService.scheduleBackgroundCheck();
+      const triggered = await UpdaterService.consumeUpdateTrigger();
+      try {
+        const info = await UpdaterService.checkForUpdates(triggered);
+        if (mounted && info.hasUpdate && (triggered || !info.skipped)) {
+          setUpdateInfo(info);
+          setUpdateModalVisible(true);
+        }
+      } catch {
+        // Silent failure on startup/background checks
+      }
+    };
+    runStartupUpdateCheck();
+
+    const triggerSub = UpdaterService.subscribeUpdateTrigger(async () => {
+      try {
+        const info = await UpdaterService.checkForUpdates(true);
+        if (mounted && info.hasUpdate) {
+          setUpdateInfo(info);
+          setUpdateModalVisible(true);
+        }
+      } catch {
+        // Ignore
+      }
+    });
+
+    return () => {
+      mounted = false;
+      triggerSub.remove();
+    };
   }, []);
 
   // Query USB Debugging state for SW-01 switch LED
@@ -525,6 +575,11 @@ export default function App() {
         onClose={() => setSettingsVisible(false)}
         deviceContext={deviceContext}
         allAvailableSettings={allAvailableSettings}
+        onUpdateAvailable={info => {
+          setSettingsVisible(false);
+          setUpdateInfo(info);
+          setUpdateModalVisible(true);
+        }}
       />
 
       <IntentErrorModal
@@ -566,6 +621,17 @@ export default function App() {
           setQuickTileTargetItem(null);
         }}
       />
+
+      <UpdateModal
+        visible={updateModalVisible}
+        updateInfo={updateInfo}
+        onClose={() => setUpdateModalVisible(false)}
+        onSkipped={() => setUpdateModalVisible(false)}
+      />
+
+      {showSplash && (
+        <AnimatedSplashOverlay onFinish={() => setShowSplash(false)} />
+      )}
       </View>
     </SoundProvider>
   );

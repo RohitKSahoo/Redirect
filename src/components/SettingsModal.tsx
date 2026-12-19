@@ -6,6 +6,7 @@ import {
   Modal,
   ScrollView,
   TouchableOpacity,
+  TouchableWithoutFeedback,
   TextInput,
   Linking,
   Platform,
@@ -16,6 +17,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Colors, Fonts } from '../theme/colors';
 import { DeviceContext, KeySoundProfile, SettingItem } from '../types';
 import { NativeBridge, QuickTileSlotState } from '../services/nativeBridgeService';
+import { UpdaterService, UpdateInfo } from '../services/updaterService';
 import { useSound } from '../context/SoundContext';
 import { TactileKey } from './TactileKey';
 
@@ -24,6 +26,7 @@ interface SettingsModalProps {
   onClose: () => void;
   deviceContext: DeviceContext;
   allAvailableSettings: SettingItem[];
+  onUpdateAvailable?: (info: UpdateInfo) => void;
 }
 
 const SOUND_PROFILES: { id: KeySoundProfile; label: string }[] = [
@@ -38,10 +41,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
   deviceContext,
   allAvailableSettings,
+  onUpdateAvailable,
 }) => {
   const topInset = Platform.OS === 'android' ? (RNStatusBar.currentHeight || 28) + 8 : 44;
   const { soundProfile, soundVolume, setSoundProfile, playKeyClick } = useSound();
 
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [appVersion, setAppVersion] = useState('1.0.0');
+  const [statusDialog, setStatusDialog] = useState<{
+    visible: boolean;
+    badge: string;
+    title: string;
+    message: string;
+    isError?: boolean;
+  }>({ visible: false, badge: '', title: '', message: '' });
   const [isTilesDropdownOpen, setIsTilesDropdownOpen] = useState(true);
   const [activeSlotPicker, setActiveSlotPicker] = useState<1 | 2 | 3 | null>(null);
   const [slotPickerSearch, setSlotPickerSearch] = useState('');
@@ -57,11 +70,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       NativeBridge.getQuickTileSlots().then(res => {
         if (isMounted) setSlots(res);
       });
+      UpdaterService.getAppVersion().then(v => {
+        if (isMounted && v?.versionName) setAppVersion(v.versionName);
+      }).catch(() => {});
     }
     return () => {
       isMounted = false;
     };
   }, [visible]);
+
+  const handleManualUpdateCheck = async () => {
+    setCheckingUpdate(true);
+    try {
+      const info = await UpdaterService.checkForUpdates(true);
+      if (info.hasUpdate) {
+        onUpdateAvailable?.(info);
+      } else {
+        setStatusDialog({
+          visible: true,
+          badge: 'SYNC • LATEST BUILD',
+          title: 'UP TO DATE',
+          message: `You're on the latest version (v${info.currentVersion}).`,
+          isError: false,
+        });
+      }
+    } catch (e: any) {
+      setStatusDialog({
+        visible: true,
+        badge: 'ERR • CHECK FAILED',
+        title: 'CHECK FAILED',
+        message: e?.message || 'Could not reach GitHub Releases. Please try again.',
+        isError: true,
+      });
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   const handleLinkSlot = async (slotNum: 1 | 2 | 3, item: SettingItem) => {
     playKeyClick();
@@ -385,7 +429,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </View>
           </View>
 
-          {/* SECTION 5: DEVELOPER */}
+          {/* SECTION 5: SOFTWARE UPDATE */}
+          <Text style={styles.sectionLabel}>SOFTWARE UPDATE</Text>
+          <View style={styles.plateOuter}>
+            <View style={styles.plateLip} />
+            <View style={styles.plate}>
+              <View style={styles.dataRow}>
+                <View>
+                  <Text style={styles.dataValue}>Redirect v{appVersion}</Text>
+                  <Text style={styles.dataLabel}>GITHUB RELEASES • ETAG CACHED</Text>
+                </View>
+                <TactileKey
+                  onPress={handleManualUpdateCheck}
+                  disabled={checkingUpdate}
+                  faceColor={Colors.safetyOrange}
+                  lipColor={Colors.borderDark}
+                  borderColor={Colors.borderDark}
+                  borderWidth={1.5}
+                  borderRadius={7}
+                  lipHeight={2}
+                  surfaceStyle={styles.smallKeyFace}
+                >
+                  <Text style={[styles.smallKeyText, { color: Colors.borderDark }]}>
+                    {checkingUpdate ? 'CHECKING...' : 'CHECK'}
+                  </Text>
+                </TactileKey>
+              </View>
+            </View>
+          </View>
+
+          {/* SECTION 6: DEVELOPER */}
           <Text style={styles.sectionLabel}>DEVELOPER</Text>
           <TactileKey
             onPress={handleOpenGithub}
@@ -405,6 +478,61 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <Text style={styles.githubGo}>GO →</Text>
           </TactileKey>
         </ScrollView>
+
+        {/* Teenage Pocket In-App Status Dialog (replaces stock Android Alert) */}
+        <Modal
+          visible={statusDialog.visible}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setStatusDialog(prev => ({ ...prev, visible: false }))}
+        >
+          <View style={styles.dialogRoot}>
+            <TouchableWithoutFeedback
+              onPress={() => setStatusDialog(prev => ({ ...prev, visible: false }))}
+            >
+              <View style={[StyleSheet.absoluteFill, styles.dialogBackdrop]} />
+            </TouchableWithoutFeedback>
+            <View style={styles.dialogOuter}>
+              <View style={styles.dialogLip} />
+              <View style={styles.dialogCard}>
+                <View style={styles.dialogBadgeRow}>
+                  <View
+                    style={[
+                      styles.dialogLed,
+                      {
+                        backgroundColor: statusDialog.isError
+                          ? Colors.safetyOrange
+                          : Colors.ledGreen,
+                      },
+                    ]}
+                  />
+                  <Text style={styles.dialogBadge}>{statusDialog.badge}</Text>
+                </View>
+                <Text style={styles.dialogTitle}>{statusDialog.title}</Text>
+                <Text style={styles.dialogMessage}>{statusDialog.message}</Text>
+                <TactileKey
+                  onPress={() => setStatusDialog(prev => ({ ...prev, visible: false }))}
+                  faceColor={statusDialog.isError ? Colors.charcoal : Colors.safetyOrange}
+                  lipColor={Colors.borderDark}
+                  borderColor={Colors.borderDark}
+                  borderWidth={1.5}
+                  borderRadius={9}
+                  lipHeight={3}
+                  surfaceStyle={styles.dialogBtnFace}
+                >
+                  <Text
+                    style={[
+                      styles.dialogBtnText,
+                      statusDialog.isError && { color: Colors.textWhite },
+                    ]}
+                  >
+                    OK
+                  </Text>
+                </TactileKey>
+              </View>
+            </View>
+          </View>
+        </Modal>
       </View>
     </Modal>
   );
@@ -730,5 +858,79 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.monoBold,
     fontSize: 11,
     color: Colors.safetyOrange,
+  },
+  dialogRoot: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 22,
+  },
+  dialogBackdrop: {
+    backgroundColor: 'rgba(20, 20, 20, 0.5)',
+  },
+  dialogOuter: {
+    width: '100%',
+    maxWidth: 340,
+    paddingBottom: 4,
+    position: 'relative',
+  },
+  dialogLip: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 4,
+    bottom: 0,
+    borderRadius: 14,
+    backgroundColor: Colors.keycapLip,
+    borderWidth: 1.5,
+    borderColor: Colors.borderDark,
+  },
+  dialogCard: {
+    backgroundColor: Colors.canvas,
+    borderRadius: 14,
+    padding: 18,
+    borderWidth: 1.5,
+    borderColor: Colors.borderDark,
+  },
+  dialogBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 6,
+  },
+  dialogLed: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  dialogBadge: {
+    fontFamily: Fonts.monoBold,
+    fontSize: 9,
+    color: Colors.textSecondary,
+    letterSpacing: 0.7,
+  },
+  dialogTitle: {
+    fontFamily: Fonts.display,
+    fontSize: 16,
+    color: Colors.textPrimary,
+    marginBottom: 6,
+  },
+  dialogMessage: {
+    fontFamily: Fonts.sans,
+    fontSize: 13.5,
+    color: Colors.textPrimary,
+    lineHeight: 19,
+    marginBottom: 16,
+  },
+  dialogBtnFace: {
+    paddingVertical: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dialogBtnText: {
+    fontFamily: Fonts.monoBold,
+    fontSize: 11,
+    color: Colors.borderDark,
+    letterSpacing: 0.8,
   },
 });

@@ -10,11 +10,12 @@ class ScreenDetectorPackage : ReactPackage {
     override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> {
         return listOf(
             ScreenDetectorModule(reactContext),
-            RedirectBridgeModule(reactContext)
+            RedirectBridgeModule(reactContext),
+            UpdaterModule(reactContext)
         )
     }
 
-    override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<View, *>> {
-        return emptyList()
+    override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> {
+        return listOf(AnimatedGifViewManager())
     }
 }

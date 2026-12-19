@@ -2,14 +2,14 @@
   "expo": {
     "name": "Redirect",
     "slug": "redirect",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "android": {
       "package": "com.redirect.settings",
       "adaptiveIcon": {
-        "backgroundColor": "#FF4500",
+        "backgroundColor": "#292424",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"

@@ -1,5 +1,6 @@
 package com.redirect.settings
 
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 
@@ -17,6 +18,17 @@ class MainActivity : ReactActivity() {
     // This is required for expo-splash-screen.
     setTheme(R.style.AppTheme);
     super.onCreate(null)
+    if (intent?.getBooleanExtra(UpdateCheckJobService.EXTRA_TRIGGER_UPDATE_CHECK, false) == true) {
+      UpdaterModule.onUpdateTriggerFromIntent(isWarmStart = false)
+    }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    if (intent.getBooleanExtra(UpdateCheckJobService.EXTRA_TRIGGER_UPDATE_CHECK, false)) {
+      UpdaterModule.onUpdateTriggerFromIntent(isWarmStart = true)
+    }
   }
 
   /**
