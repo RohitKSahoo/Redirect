@@ -7,6 +7,7 @@ export interface IntentSuggestion {
   action: string;
   packageName?: string;
   className?: string;
+  fallbackActions?: string[];
   keywords: string[];
 }
 
@@ -17,6 +18,7 @@ export const INTENT_DICTIONARY: IntentSuggestion[] = [
     shortDescription: 'Switch between 4G/5G, preferred network type, and SIM data options.',
     category: 'system',
     action: 'android.settings.NETWORK_OPERATOR_SETTINGS',
+    fallbackActions: ['android.settings.WIRELESS_SETTINGS', 'android.settings.DATA_ROAMING_SETTINGS'],
     keywords: ['5g', '4g', 'lte', 'network', 'sim', 'cellular', 'mobile data', 'carrier', 'operator', 'volte'],
   },
   {
@@ -171,14 +173,28 @@ export const INTENT_DICTIONARY: IntentSuggestion[] = [
  */
 export const searchIntentDictionary = (query: string): IntentSuggestion[] => {
   const clean = query.trim().toLowerCase();
-  if (!clean || clean.length < 2) return [];
+  if (!clean) return [];
 
-  return INTENT_DICTIONARY.filter(item => {
-    const matchTitle = item.title.toLowerCase().includes(clean);
+  const scored = INTENT_DICTIONARY.map(item => {
+    const titleLower = item.title.toLowerCase();
+    const matchTitleExact = titleLower.startsWith(clean);
+    const matchTitle = titleLower.includes(clean);
     const matchDesc = item.shortDescription.toLowerCase().includes(clean);
     const matchAction = item.action.toLowerCase().includes(clean);
-    const matchKeywords = item.keywords.some(k => k.toLowerCase().includes(clean) || clean.includes(k.toLowerCase()));
+    const matchKeywords = item.keywords.some(
+      k => k.toLowerCase().includes(clean) || (clean.length >= 2 && clean.includes(k.toLowerCase()))
+    );
 
-    return matchTitle || matchDesc || matchAction || matchKeywords;
-  }).slice(0, 5); // Return top 5 matches
+    const score =
+      (matchTitleExact ? 4 : 0) +
+      (matchTitle ? 2 : 0) +
+      (matchKeywords ? 1 : 0) +
+      (matchDesc || matchAction ? 0.5 : 0);
+
+    return { item, score };
+  })
+    .filter(entry => entry.score > 0)
+    .sort((a, b) => b.score - a.score);
+
+  return scored.slice(0, 5).map(entry => entry.item);
 };

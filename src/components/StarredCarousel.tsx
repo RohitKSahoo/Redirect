@@ -1,8 +1,9 @@
 import React from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, ScrollView } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { Colors } from '../theme/colors';
+import { Colors, Fonts } from '../theme/colors';
 import { SettingItem } from '../types';
+import { TactileKey } from './TactileKey';
 
 interface StarredCarouselProps {
   starredItems: SettingItem[];
@@ -11,93 +12,111 @@ interface StarredCarouselProps {
   onOptionsPress?: (item: SettingItem) => void;
 }
 
+function getShortKeycapLabel(title: string): string {
+  const clean = title.replace(/\s*\(.*\)/, '').trim();
+  const map: Record<string, string> = {
+    'Display Over Other Apps': 'Overlay',
+    'Install Unknown Apps': 'Sideload',
+    'NFC & Contactless Payment': 'NFC Pay',
+    'Developer Options': 'Dev Opts',
+    'Accessibility Services': 'Access',
+    'USB Debugging': 'USB Debug',
+    'Wireless Debugging & Network': 'Wireless',
+    'Device & App Notifications': 'Notifs',
+    'Security & Biometrics': 'Security',
+    'Location Services': 'GPS',
+    'Ignore Battery Optimization': 'Battery',
+    'Manage All Applications': 'All Apps',
+    'Default Apps Settings': 'Defaults',
+  };
+  if (map[clean]) return map[clean];
+  return clean.split(' ').slice(0, 2).join(' ');
+}
+
 export const StarredCarousel: React.FC<StarredCarouselProps> = ({
   starredItems,
   onLaunchItem,
-  onTogglePin,
   onOptionsPress,
 }) => {
-  if (starredItems.length === 0) {
-    return (
-      <View style={styles.container}>
-        <View style={styles.headerRow}>
-          <View style={styles.titleWithIcon}>
-            <MaterialCommunityIcons name="star-outline" size={16} color={Colors.starActive} />
-            <Text style={styles.sectionTitle}>STARRED SHORTCUTS</Text>
-          </View>
-          <View style={styles.countBadge}>
-            <Text style={styles.countText}>0</Text>
-          </View>
-        </View>
-        <View style={styles.emptyCard}>
-          <MaterialCommunityIcons name="star-shooting-outline" size={20} color={Colors.textMuted} />
-          <Text style={styles.emptyText}>
-            Star any setting to keep it pinned here for quick access
-          </Text>
-        </View>
-      </View>
-    );
-  }
-
   return (
     <View style={styles.container}>
-      {/* Header bar */}
       <View style={styles.headerRow}>
-        <View style={styles.titleWithIcon}>
-          <MaterialCommunityIcons name="star" size={16} color={Colors.starActive} />
-          <Text style={styles.sectionTitle}>STARRED SHORTCUTS</Text>
-        </View>
-        <View style={styles.countBadge}>
-          <Text style={styles.countText}>{starredItems.length}</Text>
-        </View>
+        <Text style={styles.sectionTitle}>PINNED KEYCAPS</Text>
+        <Text style={styles.bankLabel}>BANK-A</Text>
       </View>
 
-      {/* Horizontal Scrollable Carousel */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.scrollContent}
-      >
-        {starredItems.map((item) => (
-          <TouchableOpacity
-            key={`starred-${item.id}`}
-            style={styles.starredTile}
-            onPress={() => onLaunchItem(item)}
-            onLongPress={() => onOptionsPress?.(item)}
-            activeOpacity={0.75}
-          >
-            <View style={styles.tileTopRow}>
-              <View style={styles.iconBox}>
-                <MaterialCommunityIcons
-                  name={item.icon as any}
-                  size={18}
-                  color={Colors.textPrimary}
-                />
-              </View>
-              <TouchableOpacity
-                onPress={() => onTogglePin(item.id)}
-                style={styles.starBtn}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                <MaterialCommunityIcons name="star" size={16} color={Colors.starActive} />
-              </TouchableOpacity>
-            </View>
-
-            <View style={styles.tileBottom}>
-              <Text style={styles.titleText} numberOfLines={2}>
-                {item.title}
+      {starredItems.length === 0 ? (
+        <View style={styles.emptyCard}>
+          <Text style={styles.emptyText}>
+            LONG-PRESS ANY ROW BELOW TO PIN KEYCAPS TO BANK-A
+          </Text>
+        </View>
+      ) : starredItems.length <= 3 ? (
+        <View style={styles.gridRow}>
+          {starredItems.map((item, idx) => (
+            <TactileKey
+              key={`starred-${item.id}`}
+              style={styles.gridKeyCol}
+              onPress={() => onLaunchItem(item)}
+              onLongPress={() => onOptionsPress?.(item)}
+              faceColor={Colors.keycap}
+              lipColor={Colors.keycapLip}
+              borderColor={Colors.keycapBorder}
+              borderRadius={10}
+              lipHeight={3}
+              surfaceStyle={styles.keycapFace}
+              accessibilityLabel={item.title}
+            >
+              <MaterialCommunityIcons
+                name={item.icon as any}
+                size={20}
+                color={idx === 0 ? Colors.safetyOrange : Colors.textPrimary}
+              />
+              <Text style={styles.keycapTitle} numberOfLines={1}>
+                {getShortKeycapLabel(item.title)}
               </Text>
-            </View>
-          </TouchableOpacity>
-        ))}
-      </ScrollView>
+            </TactileKey>
+          ))}
+        </View>
+      ) : (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.scrollContent}
+        >
+          {starredItems.map((item, idx) => (
+            <TactileKey
+              key={`starred-${item.id}`}
+              style={styles.scrollKeyCol}
+              onPress={() => onLaunchItem(item)}
+              onLongPress={() => onOptionsPress?.(item)}
+              faceColor={Colors.keycap}
+              lipColor={Colors.keycapLip}
+              borderColor={Colors.keycapBorder}
+              borderRadius={10}
+              lipHeight={3}
+              surfaceStyle={styles.keycapFace}
+              accessibilityLabel={item.title}
+            >
+              <MaterialCommunityIcons
+                name={item.icon as any}
+                size={20}
+                color={idx === 0 ? Colors.safetyOrange : Colors.textPrimary}
+              />
+              <Text style={styles.keycapTitle} numberOfLines={1}>
+                {getShortKeycapLabel(item.title)}
+              </Text>
+            </TactileKey>
+          ))}
+        </ScrollView>
+      )}
     </View>
   );
 };
 
 const styles = StyleSheet.create({
   container: {
-    marginBottom: 12,
+    marginBottom: 14,
   },
   headerRow: {
     flexDirection: 'row',
@@ -106,95 +125,63 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     marginBottom: 8,
   },
-  titleWithIcon: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
   sectionTitle: {
-    fontSize: 11.5,
-    fontWeight: '800',
+    fontFamily: Fonts.monoBold,
+    fontSize: 10.5,
     color: Colors.textSecondary,
-    letterSpacing: 0.8,
+    letterSpacing: 1,
   },
-  countBadge: {
-    backgroundColor: 'rgba(255, 255, 255, 0.85)',
-    paddingHorizontal: 6,
-    paddingVertical: 1.5,
-    borderRadius: 2, // Sharp corners
-    borderWidth: 1,
-    borderColor: Colors.glassBorder,
-  },
-  countText: {
+  bankLabel: {
+    fontFamily: Fonts.mono,
     fontSize: 10,
-    fontWeight: '800',
-    color: Colors.textPrimary,
+    color: Colors.textMuted,
+    letterSpacing: 0.6,
+  },
+  gridRow: {
+    flexDirection: 'row',
+    paddingHorizontal: 16,
+    gap: 8,
+  },
+  gridKeyCol: {
+    flex: 1,
   },
   scrollContent: {
     paddingHorizontal: 16,
     gap: 8,
   },
-  starredTile: {
-    width: 126,
-    height: 94,
-    backgroundColor: Colors.glassCard,
-    borderRadius: 4, // Sharp corners
-    padding: 10,
-    borderWidth: 1.5,
-    borderColor: Colors.glassBorder,
-    shadowColor: Colors.glassShadow,
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.9,
-    shadowRadius: 6,
-    elevation: 2,
+  scrollKeyCol: {
+    width: 108,
+  },
+  keycapFace: {
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
+    minHeight: 68,
   },
-  tileTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  iconBox: {
-    width: 30,
-    height: 30,
-    borderRadius: 4, // Sharp corners
-    backgroundColor: 'rgba(255, 255, 255, 0.95)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: Colors.glassBorder,
-  },
-  starBtn: {
-    padding: 2,
-  },
-  tileBottom: {
-    marginTop: 4,
-  },
-  titleText: {
-    fontSize: 11.5,
-    fontWeight: '800',
+  keycapTitle: {
+    fontFamily: Fonts.sansBold,
+    fontSize: 12.5,
     color: Colors.textPrimary,
+    marginTop: 10,
     letterSpacing: -0.2,
-    lineHeight: 14.5,
   },
   emptyCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
     marginHorizontal: 16,
+    paddingVertical: 14,
     paddingHorizontal: 14,
-    paddingVertical: 10,
-    backgroundColor: 'rgba(255, 255, 255, 0.45)',
-    borderRadius: 4, // Sharp corners
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: Colors.glassBorderSubtle,
     borderStyle: 'dashed',
+    borderColor: Colors.keycapBorder,
+    backgroundColor: Colors.tray,
+    alignItems: 'center',
   },
   emptyText: {
-    flex: 1,
-    fontSize: 11,
+    fontFamily: Fonts.mono,
+    fontSize: 9.5,
     color: Colors.textSecondary,
-    fontWeight: '500',
-    lineHeight: 15,
+    letterSpacing: 0.4,
+    textAlign: 'center',
   },
 });

@@ -4,18 +4,18 @@ import {
   Text,
   StyleSheet,
   Modal,
-  TouchableOpacity,
   TouchableWithoutFeedback,
   Alert,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { Colors } from '../theme/colors';
+import { Colors, Fonts } from '../theme/colors';
 import { SettingItem } from '../types';
 import { NativeBridge, QuickTileSlotState } from '../services/nativeBridgeService';
+import { TactileKey } from './TactileKey';
 
 interface QuickTileAssignModalProps {
   visible: boolean;
-  targetItem: SettingItem | null; // The setting item to assign (if tapped from a card)
+  targetItem: SettingItem | null;
   onClose: () => void;
 }
 
@@ -39,9 +39,7 @@ export const QuickTileAssignModal: React.FC<QuickTileAssignModalProps> = ({
     let isMounted = true;
     if (visible) {
       NativeBridge.getQuickTileSlots().then(res => {
-        if (isMounted) {
-          setSlots(res);
-        }
+        if (isMounted) setSlots(res);
       });
     }
     return () => {
@@ -53,11 +51,14 @@ export const QuickTileAssignModal: React.FC<QuickTileAssignModalProps> = ({
     if (!targetItem) return;
     const success = await NativeBridge.setQuickTileSlot(slotNum, targetItem);
     if (success) {
-      Alert.alert(
-        'Quick Tile Assigned!',
-        `"${targetItem.title}" is now set to Notification Tile Slot ${slotNum}.\n\nTo use it: Swipe down your notification shade, tap the pencil (edit) icon, and drag "Redirect Slot ${slotNum}" into your active tiles.`
-      );
       await loadSlots();
+      const addedViaSystem = await NativeBridge.requestAddTileToShade(slotNum);
+      if (!addedViaSystem) {
+        Alert.alert(
+          'Quick Tile Assigned!',
+          `"${targetItem.title}" is now set to Notification Tile Slot ${slotNum}.\n\nTo use it: Swipe down your notification shade, tap the pencil (edit) icon, and drag "Redirect Slot ${slotNum}" into your active tiles.`
+        );
+      }
       onClose();
     } else {
       Alert.alert('Error', 'Could not assign Quick Tile on this device.');
@@ -70,28 +71,14 @@ export const QuickTileAssignModal: React.FC<QuickTileAssignModalProps> = ({
   };
 
   const renderSlotCard = (slotNum: 1 | 2 | 3, item: SettingItem | null) => {
-    const isTargetAssigned = targetItem && item?.id === targetItem.id;
+    const isTargetAssigned = Boolean(targetItem && item?.id === targetItem.id);
 
     return (
       <View key={slotNum} style={styles.slotRow}>
-        <View style={styles.slotBadge}>
-          <Text style={styles.slotBadgeText}>TILE {slotNum}</Text>
-        </View>
-
-        {/* Selected Option Icon Box */}
-        <View
-          style={[
-            styles.slotIconBox,
-            item
-              ? { backgroundColor: `${item.accentColor || '#3A86FF'}18`, borderColor: `${item.accentColor || '#3A86FF'}40` }
-              : styles.emptySlotIconBox,
-          ]}
-        >
-          <MaterialCommunityIcons
-            name={(item ? item.icon : 'plus') as any}
-            size={18}
-            color={item ? (item.accentColor || Colors.textPrimary) : Colors.textMuted}
-          />
+        <View style={[styles.slotBadge, isTargetAssigned && styles.slotBadgeActive]}>
+          <Text style={[styles.slotBadgeText, isTargetAssigned && styles.slotBadgeTextActive]}>
+            T-{slotNum}
+          </Text>
         </View>
 
         <View style={styles.slotInfo}>
@@ -99,31 +86,38 @@ export const QuickTileAssignModal: React.FC<QuickTileAssignModalProps> = ({
             {item ? item.title : 'Empty Slot'}
           </Text>
           <Text style={styles.slotSubtitle} numberOfLines={1}>
-            {item ? item.intent.action : 'Not assigned yet'}
+            {item ? item.intent.action : 'UNASSIGNED'}
           </Text>
         </View>
 
         <View style={styles.slotActions}>
-          {targetItem ? (
-            <TouchableOpacity
-              style={[styles.assignBtn, isTargetAssigned && styles.assignedBtn]}
+          {targetItem && (
+            <TactileKey
               onPress={() => handleAssignToSlot(slotNum)}
-              activeOpacity={0.8}
+              faceColor={isTargetAssigned ? Colors.safetyOrange : Colors.charcoal}
+              lipColor={Colors.borderDark}
+              borderColor={Colors.borderDark}
+              borderRadius={7}
+              lipHeight={2}
+              surfaceStyle={styles.assignBtn}
             >
-              <Text style={styles.assignBtnText}>
-                {isTargetAssigned ? 'Active ✓' : 'Assign'}
+              <Text style={[styles.assignBtnText, isTargetAssigned && { color: Colors.borderDark }]}>
+                {isTargetAssigned ? 'ACTIVE' : 'SET'}
               </Text>
-            </TouchableOpacity>
-          ) : (
-            item && (
-              <TouchableOpacity
-                style={styles.clearBtn}
-                onPress={() => handleClearSlot(slotNum)}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                <MaterialCommunityIcons name="close" size={16} color={Colors.textMuted} />
-              </TouchableOpacity>
-            )
+            </TactileKey>
+          )}
+          {item && (
+            <TactileKey
+              onPress={() => handleClearSlot(slotNum)}
+              faceColor={Colors.keycap}
+              lipColor={Colors.keycapLip}
+              borderColor={Colors.keycapBorder}
+              borderRadius={7}
+              lipHeight={2}
+              surfaceStyle={styles.clearBtn}
+            >
+              <MaterialCommunityIcons name="close" size={14} color={Colors.textPrimary} />
+            </TactileKey>
           )}
         </View>
       </View>
@@ -139,49 +133,48 @@ export const QuickTileAssignModal: React.FC<QuickTileAssignModalProps> = ({
       statusBarTranslucent
     >
       <View style={styles.modalRoot}>
-        {/* Transparent tap-to-dismiss overlay */}
         <TouchableWithoutFeedback onPress={onClose}>
-          <View style={StyleSheet.absoluteFill} />
+          <View style={[StyleSheet.absoluteFill, styles.backdrop]} />
         </TouchableWithoutFeedback>
 
-        <View style={styles.popupCard}>
-          {/* Header */}
-          <View style={styles.headerRow}>
-            {targetItem && (
-              <View style={[styles.headerIconBox, { backgroundColor: `${targetItem.accentColor}18` }]}>
-                <MaterialCommunityIcons name={targetItem.icon as any} size={22} color={targetItem.accentColor} />
+        <View style={styles.panelOuter}>
+          <View style={styles.panelLip} />
+          <View style={styles.panelCard}>
+            <View style={styles.headerRow}>
+              <View style={styles.headerTextCol}>
+                <Text style={styles.headerCode}>SHADE CONTROLLER</Text>
+                <Text style={styles.modalTitle}>QUICK TILES</Text>
+                {targetItem && (
+                  <Text style={styles.modalSubtitle} numberOfLines={1}>
+                    Map &quot;{targetItem.title}&quot;
+                  </Text>
+                )}
               </View>
-            )}
-            <View style={{ flex: 1 }}>
-              <Text style={styles.modalTitle}>Quick Settings Tiles</Text>
-              <Text style={styles.modalSubtitle}>
-                {targetItem
-                  ? `Assign "${targetItem.title}" to a notification shade slot`
-                  : 'Manage notification shade quick access tiles'}
+              <TactileKey
+                onPress={onClose}
+                faceColor={Colors.keycap}
+                lipColor={Colors.keycapLip}
+                borderColor={Colors.keycapBorder}
+                borderRadius={7}
+                lipHeight={2}
+                surfaceStyle={styles.closeBtn}
+              >
+                <MaterialCommunityIcons name="close" size={16} color={Colors.textPrimary} />
+              </TactileKey>
+            </View>
+
+            <View style={styles.slotsContainer}>
+              {renderSlotCard(1, slots.slot1)}
+              {renderSlotCard(2, slots.slot2)}
+              {renderSlotCard(3, slots.slot3)}
+            </View>
+
+            <View style={styles.instructionsBox}>
+              <View style={styles.ledGreen} />
+              <Text style={styles.instructionsText}>
+                PULL DOWN SHADE → EDIT → DRAG &quot;REDIRECT SLOT&quot; INTO ACTIVE TILES
               </Text>
             </View>
-            <TouchableOpacity
-              onPress={onClose}
-              style={styles.closeBtn}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            >
-              <MaterialCommunityIcons name="close" size={20} color={Colors.textSecondary} />
-            </TouchableOpacity>
-          </View>
-
-          {/* Slots List */}
-          <View style={styles.slotsContainer}>
-            {renderSlotCard(1, slots.slot1)}
-            {renderSlotCard(2, slots.slot2)}
-            {renderSlotCard(3, slots.slot3)}
-          </View>
-
-          {/* Instructions Footer */}
-          <View style={styles.instructionsBox}>
-            <MaterialCommunityIcons name="information-outline" size={16} color={Colors.emerald} />
-            <Text style={styles.instructionsText}>
-              Pull down notification shade → Tap pencil (edit) → Drag &quot;Redirect Slot&quot; to active quick settings.
-            </Text>
           </View>
         </View>
       </View>
@@ -194,152 +187,164 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 16,
-  },
-  popupCard: {
-    width: '100%',
-    maxWidth: 420,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 4, // Sharp corners matching Bento theme
     paddingHorizontal: 18,
-    paddingTop: 16,
-    paddingBottom: 16,
+  },
+  backdrop: {
+    backgroundColor: 'rgba(20, 20, 20, 0.45)',
+  },
+  panelOuter: {
+    width: '100%',
+    maxWidth: 400,
+    paddingBottom: 4,
+    position: 'relative',
+  },
+  panelLip: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 4,
+    bottom: 0,
+    borderRadius: 16,
+    backgroundColor: Colors.keycapLip,
     borderWidth: 1.5,
-    borderColor: Colors.glassBorder,
-    shadowColor: Colors.glassShadow,
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 1,
-    shadowRadius: 24,
-    elevation: 20,
+    borderColor: Colors.borderDark,
+  },
+  panelCard: {
+    backgroundColor: Colors.canvas,
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1.5,
+    borderColor: Colors.borderDark,
   },
   headerRow: {
     flexDirection: 'row',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 14,
-    gap: 10,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.divider,
+    marginBottom: 12,
   },
-  headerIconBox: {
-    width: 38,
-    height: 38,
-    borderRadius: 4,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: Colors.glassBorder,
+  headerTextCol: {
+    flex: 1,
+    paddingRight: 10,
+  },
+  headerCode: {
+    fontFamily: Fonts.mono,
+    fontSize: 9,
+    color: Colors.textSecondary,
+    letterSpacing: 0.9,
   },
   modalTitle: {
-    fontSize: 18,
-    fontWeight: '800',
+    fontFamily: Fonts.display,
+    fontSize: 16,
     color: Colors.textPrimary,
-    letterSpacing: -0.3,
+    marginTop: 2,
   },
   modalSubtitle: {
-    fontSize: 11,
+    fontFamily: Fonts.sans,
+    fontSize: 12,
     color: Colors.textSecondary,
-    fontWeight: '500',
     marginTop: 2,
   },
   closeBtn: {
     width: 30,
     height: 30,
-    borderRadius: 4,
-    backgroundColor: Colors.surfaceSubtle,
     alignItems: 'center',
     justifyContent: 'center',
   },
   slotsContainer: {
     gap: 8,
-    marginVertical: 10,
   },
   slotRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.surfaceSubtle,
+    backgroundColor: Colors.keycap,
     padding: 10,
-    borderRadius: 4,
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: Colors.glassBorder,
+    borderColor: Colors.keycapBorder,
+    gap: 8,
   },
   slotBadge: {
-    backgroundColor: Colors.textPrimary,
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-    borderRadius: 2,
-    marginRight: 8,
+    backgroundColor: Colors.tray,
+    borderWidth: 1,
+    borderColor: Colors.keycapBorder,
+    paddingHorizontal: 7,
+    paddingVertical: 5,
+    borderRadius: 6,
+  },
+  slotBadgeActive: {
+    backgroundColor: Colors.safetyOrange,
+    borderColor: Colors.borderDark,
   },
   slotBadgeText: {
-    fontSize: 8.5,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    letterSpacing: 0.5,
+    fontFamily: Fonts.monoBold,
+    fontSize: 9.5,
+    color: Colors.textPrimary,
+    letterSpacing: 0.4,
   },
-  slotIconBox: {
-    width: 32,
-    height: 32,
-    borderRadius: 3,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 10,
-    borderWidth: 1,
-  },
-  emptySlotIconBox: {
-    backgroundColor: 'rgba(0, 0, 0, 0.04)',
-    borderWidth: 1,
-    borderColor: 'rgba(0, 0, 0, 0.08)',
-    borderStyle: 'dashed',
+  slotBadgeTextActive: {
+    color: Colors.borderDark,
   },
   slotInfo: {
     flex: 1,
-    marginRight: 8,
   },
   slotTitle: {
+    fontFamily: Fonts.sansBold,
     fontSize: 13,
-    fontWeight: '700',
     color: Colors.textPrimary,
   },
   slotSubtitle: {
-    fontSize: 10,
+    fontFamily: Fonts.mono,
+    fontSize: 8.5,
     color: Colors.textSecondary,
     marginTop: 1,
   },
   slotActions: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 6,
   },
   assignBtn: {
-    backgroundColor: Colors.textPrimary,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 2,
-  },
-  assignedBtn: {
-    backgroundColor: Colors.emerald,
   },
   assignBtnText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#FFFFFF',
+    fontFamily: Fonts.monoBold,
+    fontSize: 9.5,
+    color: Colors.textWhite,
+    letterSpacing: 0.5,
   },
   clearBtn: {
-    padding: 4,
+    width: 28,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   instructionsBox: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: Colors.emeraldLight,
+    backgroundColor: Colors.tray,
     padding: 10,
-    borderRadius: 4,
-    marginTop: 10,
+    borderRadius: 8,
+    marginTop: 12,
     borderWidth: 1,
-    borderColor: 'rgba(29, 185, 84, 0.25)',
+    borderColor: Colors.keycapBorder,
+  },
+  ledGreen: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: Colors.ledGreen,
   },
   instructionsText: {
     flex: 1,
-    fontSize: 10,
-    color: '#15803D',
-    lineHeight: 14,
-    fontWeight: '600',
+    fontFamily: Fonts.mono,
+    fontSize: 8.5,
+    color: Colors.textSecondary,
+    lineHeight: 13,
+    letterSpacing: 0.3,
   },
 });

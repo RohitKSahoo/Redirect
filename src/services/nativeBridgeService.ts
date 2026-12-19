@@ -23,6 +23,7 @@ export const NativeBridge = {
         action: item.intent.action,
         packageName: item.intent.packageName || '',
         className: item.intent.className || '',
+        dataUri: item.intent.dataUri || '',
         fallbackAction: item.intent.fallbackActions?.[0] || 'android.settings.SETTINGS',
         accentColor: item.accentColor,
         icon: item.icon,
@@ -49,6 +50,7 @@ export const NativeBridge = {
         action: item.intent.action,
         packageName: item.intent.packageName || '',
         className: item.intent.className || '',
+        dataUri: item.intent.dataUri || '',
         fallbackAction: item.intent.fallbackActions?.[0] || 'android.settings.SETTINGS',
         accentColor: item.accentColor,
         icon: item.icon,
@@ -87,6 +89,7 @@ export const NativeBridge = {
             action: item.intent.action,
             packageName: item.intent.packageName || '',
             className: item.intent.className || '',
+            dataUri: item.intent.dataUri || '',
             fallbackAction: item.intent.fallbackActions?.[0] || 'android.settings.SETTINGS',
             accentColor: item.accentColor,
           })
@@ -123,6 +126,7 @@ export const NativeBridge = {
               action: json.action,
               packageName: json.packageName || undefined,
               className: json.className || undefined,
+              dataUri: json.dataUri || undefined,
               fallbackActions: [json.fallbackAction || 'android.settings.SETTINGS'],
             },
             keywords: [],
@@ -142,4 +146,149 @@ export const NativeBridge = {
       return { slot1: null, slot2: null, slot3: null };
     }
   },
+
+  /**
+   * Prompt the user to add the Quick Tile directly to the Notification Shade (Android 13+).
+   */
+  async requestAddTileToShade(slot: 1 | 2 | 3): Promise<boolean> {
+    if (Platform.OS !== 'android' || !RedirectBridgeModule?.requestAddTileToShade) return false;
+    try {
+      return await RedirectBridgeModule.requestAddTileToShade(slot);
+    } catch {
+      return false;
+    }
+  },
+
+  /**
+   * Check if android.permission.WRITE_SECURE_SETTINGS has been granted via ADB.
+   */
+  async hasWriteSecureSettingsPermission(): Promise<boolean> {
+    if (Platform.OS !== 'android' || !RedirectBridgeModule) return false;
+    try {
+      return await RedirectBridgeModule.hasWriteSecureSettingsPermission();
+    } catch {
+      return false;
+    }
+  },
+
+  /**
+   * Read an integer value from Settings.Global.
+   */
+  async getGlobalSetting(key: string, defaultValue = 0): Promise<number> {
+    if (Platform.OS !== 'android' || !RedirectBridgeModule) return defaultValue;
+    try {
+      return await RedirectBridgeModule.getGlobalSetting(key, defaultValue);
+    } catch {
+      return defaultValue;
+    }
+  },
+
+  /**
+   * Write an integer value to Settings.Global.
+   */
+  async setGlobalSetting(key: string, value: number): Promise<boolean> {
+    if (Platform.OS !== 'android' || !RedirectBridgeModule) return false;
+    try {
+      return await RedirectBridgeModule.setGlobalSetting(key, value);
+    } catch (e) {
+      console.warn(`NativeBridge setGlobalSetting(${key}) failed:`, e);
+      return false;
+    }
+  },
+
+  /**
+   * Read a string value from Settings.Secure.
+   */
+  async getSecureSetting(key: string): Promise<string> {
+    if (Platform.OS !== 'android' || !RedirectBridgeModule) return '';
+    try {
+      return await RedirectBridgeModule.getSecureSetting(key);
+    } catch {
+      return '';
+    }
+  },
+
+  /**
+   * Write a string value to Settings.Secure.
+   */
+  async setSecureSetting(key: string, value: string): Promise<boolean> {
+    if (Platform.OS !== 'android' || !RedirectBridgeModule) return false;
+    try {
+      return await RedirectBridgeModule.setSecureSetting(key, value);
+    } catch (e) {
+      console.warn(`NativeBridge setSecureSetting(${key}) failed:`, e);
+      return false;
+    }
+  },
+
+  /**
+   * Save Group A (sensitive apps to cloak from) and Group B (apps requiring accessibility)
+   * into native SharedPreferences and notify ScreenDetectorService.
+   */
+  async configureCloakingGroups(groupA: string[], groupB: string[]): Promise<boolean> {
+    if (Platform.OS !== 'android' || !RedirectBridgeModule) return false;
+    try {
+      return await RedirectBridgeModule.configureCloakingGroups(
+        JSON.stringify(groupA),
+        JSON.stringify(groupB)
+      );
+    } catch (e) {
+      console.warn('NativeBridge configureCloakingGroups failed:', e);
+      return false;
+    }
+  },
+
+  /**
+   * Read the configured package arrays for Group A and Group B.
+   */
+  async getCloakingGroups(): Promise<{ groupA: string[]; groupB: string[] }> {
+    if (Platform.OS !== 'android' || !RedirectBridgeModule) {
+      return { groupA: [], groupB: [] };
+    }
+    try {
+      const res = await RedirectBridgeModule.getCloakingGroups();
+      return {
+        groupA: JSON.parse(res?.groupA || '[]'),
+        groupB: JSON.parse(res?.groupB || '[]'),
+      };
+    } catch {
+      return { groupA: [], groupB: [] };
+    }
+  },
+
+  /**
+   * Play a low-latency mechanical switch click via Android SoundPool.
+   * profile: 'thock' | 'clicky' | 'beep' | 'toggle' | 'mute'
+   * rateOverride: pass > 0 for deterministic pitch (e.g. synth notes); pass 0 for random jitter.
+   */
+  playKeySound(
+    profile: 'thock' | 'clicky' | 'beep' | 'toggle' | 'mute',
+    volume = 0.85,
+    rateOverride = 0
+  ): void {
+    if (Platform.OS !== 'android' || !RedirectBridgeModule?.playKeySound) return;
+    try {
+      RedirectBridgeModule.playKeySound(profile, volume, rateOverride);
+    } catch {
+      // Ignore audio errors
+    }
+  },
+
+  /**
+   * Query all installed launcher applications on the device.
+   */
+  async getInstalledApplications(): Promise<{ packageName: string; appName: string; isSystemApp: boolean; icon?: string }[]> {
+    if (Platform.OS !== 'android' || !RedirectBridgeModule?.getInstalledApplications) {
+      return [];
+    }
+    try {
+      const list = await RedirectBridgeModule.getInstalledApplications();
+      return list || [];
+    } catch (e) {
+      console.warn('NativeBridge getInstalledApplications failed:', e);
+      return [];
+    }
+  },
 };
+
+

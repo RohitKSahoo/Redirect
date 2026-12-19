@@ -1,15 +1,17 @@
-import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, Alert } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Colors } from '../theme/colors';
 import { SettingItem } from '../types';
+import { NativeBridge } from '../services/nativeBridgeService';
 
 interface SettingActionCardProps {
   item: SettingItem;
   isPinned: boolean;
+  toggleRefreshTick?: number;
   onPress: () => void;
   onTogglePin: () => void;
-  onDelete?: () => void;
   onOptionsPress?: () => void;
   isFeatured?: boolean;
 }
@@ -17,10 +19,35 @@ interface SettingActionCardProps {
 export const SettingActionCard: React.FC<SettingActionCardProps> = ({
   item,
   isPinned,
+  toggleRefreshTick = 0,
   onPress,
   onTogglePin,
   onOptionsPress,
 }) => {
+  const [isToggled, setIsToggled] = useState<boolean>(false);
+
+  useEffect(() => {
+    let isMounted = true;
+    if (item.directToggleKey) {
+      const table = item.directToggleTable || 'global';
+      if (table === 'global') {
+        NativeBridge.getGlobalSetting(item.directToggleKey, 0).then(val => {
+          if (isMounted) {
+            setIsToggled(val === 1);
+          }
+        });
+      } else {
+        NativeBridge.getSecureSetting(item.directToggleKey).then(val => {
+          if (isMounted) {
+            setIsToggled(val === '1');
+          }
+        });
+      }
+    }
+    return () => {
+      isMounted = false;
+    };
+  }, [item.directToggleKey, item.directToggleTable, toggleRefreshTick]);
   return (
     <TouchableOpacity
       style={styles.bentoTile}
@@ -39,8 +66,61 @@ export const SettingActionCard: React.FC<SettingActionCardProps> = ({
         </View>
 
         <View style={styles.topRightActions}>
+          {item.directToggleKey && (
+            <TouchableOpacity
+              onPress={async (e) => {
+                e.stopPropagation();
+                const key = item.directToggleKey!;
+                const table = item.directToggleTable || 'global';
+                const hasPerm = await NativeBridge.hasWriteSecureSettingsPermission();
+                if (!hasPerm) {
+                  Alert.alert(
+                    'Permission Required',
+                    'To toggle settings directly, grant WRITE_SECURE_SETTINGS via ADB:\n\nadb shell pm grant com.redirect.settings android.permission.WRITE_SECURE_SETTINGS'
+                  );
+                  return;
+                }
+
+                let ok = false;
+                let nextState = false;
+                if (table === 'global') {
+                  const current = await NativeBridge.getGlobalSetting(key, 0);
+                  const nextVal = current === 1 ? 0 : 1;
+                  ok = await NativeBridge.setGlobalSetting(key, nextVal);
+                  nextState = nextVal === 1;
+                } else {
+                  const current = await NativeBridge.getSecureSetting(key);
+                  const nextVal = current === '1' ? '0' : '1';
+                  ok = await NativeBridge.setSecureSetting(key, nextVal);
+                  nextState = nextVal === '1';
+                }
+
+                if (ok) {
+                  setIsToggled(nextState);
+                  try {
+                    await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                  } catch {}
+                } else {
+                  Alert.alert('Toggle Error', 'Could not update setting.');
+                }
+              }}
+              style={styles.directSwitchBtn}
+              activeOpacity={0.8}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <MaterialCommunityIcons
+                name={isToggled ? 'toggle-switch' : 'toggle-switch-off-outline'}
+                size={28}
+                color={isToggled ? Colors.emerald : Colors.textMuted}
+              />
+            </TouchableOpacity>
+          )}
+
           <TouchableOpacity
-            onPress={onTogglePin}
+            onPress={(e) => {
+              e.stopPropagation();
+              onTogglePin();
+            }}
             style={styles.actionBtn}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           >
@@ -53,7 +133,10 @@ export const SettingActionCard: React.FC<SettingActionCardProps> = ({
 
           {onOptionsPress && (
             <TouchableOpacity
-              onPress={onOptionsPress}
+              onPress={(e) => {
+                e.stopPropagation();
+                onOptionsPress();
+              }}
               style={styles.actionBtn}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             >
@@ -132,6 +215,11 @@ const styles = StyleSheet.create({
   },
   actionBtn: {
     padding: 4,
+  },
+  directSwitchBtn: {
+    paddingHorizontal: 2,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   tileContent: {
     flex: 1,

@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.widget.RemoteViews
 import org.json.JSONArray
 import org.json.JSONObject
@@ -56,14 +57,19 @@ class RedirectSingleWidget : AppWidgetProvider() {
                 val action = targetItem.optString("action", "android.settings.SETTINGS")
                 val pkg = targetItem.optString("packageName").takeIf { it.isNotBlank() }
                 val cls = targetItem.optString("className").takeIf { it.isNotBlank() }
+                val dataUri = targetItem.optString("dataUri").takeIf { it.isNotBlank() }
                 val fallback = targetItem.optString("fallbackAction", "android.settings.SETTINGS")
 
                 views.setTextViewText(R.id.widget_single_title, title)
+                val iconRes = TileIconHelper.resolveIconResId(targetItem) ?: R.drawable.ic_quick_tile
+                views.setImageViewResource(R.id.widget_single_icon, iconRes)
+                views.setInt(R.id.widget_single_icon, "setColorFilter", Color.parseColor("#0F172A"))
 
                 val intent = Intent(context, RedirectLauncherActivity::class.java).apply {
                     putExtra("action", action)
                     putExtra("packageName", pkg)
                     putExtra("className", cls)
+                    putExtra("dataUri", dataUri)
                     putExtra("fallbackAction", fallback)
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 }
@@ -77,6 +83,8 @@ class RedirectSingleWidget : AppWidgetProvider() {
                 views.setOnClickPendingIntent(R.id.widget_single_container, pendingIntent)
             } else {
                 views.setTextViewText(R.id.widget_single_title, "Redirect")
+                views.setImageViewResource(R.id.widget_single_icon, R.drawable.ic_quick_tile)
+                views.setInt(R.id.widget_single_icon, "setColorFilter", Color.parseColor("#64748B"))
                 val appIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
                 if (appIntent != null) {
                     val pendingIntent = PendingIntent.getActivity(

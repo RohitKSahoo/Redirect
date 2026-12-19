@@ -1,7 +1,8 @@
 import React from 'react';
-import { View, Text, StyleSheet, Modal, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, Modal } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { Colors } from '../theme/colors';
+import { Colors, Fonts } from '../theme/colors';
+import { TactileKey } from './TactileKey';
 
 interface IntentErrorModalProps {
   visible: boolean;
@@ -26,38 +27,54 @@ export const IntentErrorModal: React.FC<IntentErrorModalProps> = ({
       onRequestClose={onClose}
     >
       <View style={styles.overlay}>
-        <View style={styles.modalContent}>
-          <View style={styles.iconCircle}>
-            <MaterialCommunityIcons name="alert-circle-outline" size={32} color={Colors.orange} />
-          </View>
-
-          <Text style={styles.modalTitle}>OEM Custom Screen</Text>
-          <Text style={styles.modalBody}>
-            Your device&apos;s custom skin (One UI / MIUI / ColorOS) may have moved &quot;{title}&quot; to a proprietary location.
-          </Text>
-
-          {errorMessage && (
-            <View style={styles.errorLog}>
-              <Text style={styles.errorLogText}>{errorMessage}</Text>
+        <View style={styles.panelOuter}>
+          <View style={styles.panelLip} />
+          <View style={styles.modalContent}>
+            <View style={styles.badgeRow}>
+              <View style={styles.ledOrange} />
+              <Text style={styles.badgeText}>ERR • OEM ROUTE BLOCKED</Text>
             </View>
-          )}
 
-          <TouchableOpacity
-            style={styles.primaryButton}
-            onPress={onOpenRootSettings}
-            activeOpacity={0.85}
-          >
-            <MaterialCommunityIcons name="cog" size={16} color="#FFFFFF" />
-            <Text style={styles.primaryButtonText}>Open Main Settings</Text>
-          </TouchableOpacity>
+            <Text style={styles.modalTitle}>SCREEN MOVED</Text>
+            <Text style={styles.modalBody}>
+              Your device&apos;s custom skin (One UI / MIUI / ColorOS) may have moved &quot;{title}&quot; to a restricted location.
+            </Text>
 
-          <TouchableOpacity
-            style={styles.cancelButton}
-            onPress={onClose}
-            activeOpacity={0.7}
-          >
-            <Text style={styles.cancelButtonText}>Dismiss</Text>
-          </TouchableOpacity>
+            {errorMessage && (
+              <View style={styles.errorLog}>
+                <Text style={styles.errorLogText}>{errorMessage}</Text>
+              </View>
+            )}
+
+            <TactileKey
+              style={styles.fullWidth}
+              onPress={onOpenRootSettings}
+              faceColor={Colors.safetyOrange}
+              lipColor={Colors.borderDark}
+              borderColor={Colors.borderDark}
+              borderWidth={1.5}
+              borderRadius={10}
+              lipHeight={3}
+              haptic="medium"
+              surfaceStyle={styles.primaryBtnFace}
+            >
+              <MaterialCommunityIcons name="cog" size={16} color={Colors.borderDark} />
+              <Text style={styles.primaryBtnText}>OPEN MAIN SETTINGS</Text>
+            </TactileKey>
+
+            <TactileKey
+              style={[styles.fullWidth, { marginTop: 8 }]}
+              onPress={onClose}
+              faceColor={Colors.keycap}
+              lipColor={Colors.keycapLip}
+              borderColor={Colors.keycapBorder}
+              borderRadius={10}
+              lipHeight={2}
+              surfaceStyle={styles.cancelBtnFace}
+            >
+              <Text style={styles.cancelBtnText}>DISMISS</Text>
+            </TactileKey>
+          </View>
         </View>
       </View>
     </Modal>
@@ -67,82 +84,104 @@ export const IntentErrorModal: React.FC<IntentErrorModalProps> = ({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    backgroundColor: 'rgba(20, 20, 20, 0.45)',
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 24,
+    padding: 20,
   },
-  modalContent: {
-    backgroundColor: Colors.surface,
-    borderRadius: 24,
-    padding: 24,
+  panelOuter: {
     width: '100%',
     maxWidth: 360,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: Colors.surfaceBorder,
-    shadowColor: Colors.surfaceShadow,
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 1,
-    shadowRadius: 16,
-    elevation: 8,
+    paddingBottom: 4,
+    position: 'relative',
   },
-  iconCircle: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: Colors.orangeLight,
+  panelLip: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 4,
+    bottom: 0,
+    borderRadius: 16,
+    backgroundColor: Colors.keycapLip,
+    borderWidth: 1.5,
+    borderColor: Colors.borderDark,
+  },
+  modalContent: {
+    backgroundColor: Colors.canvas,
+    borderRadius: 16,
+    padding: 18,
+    borderWidth: 1.5,
+    borderColor: Colors.borderDark,
+  },
+  badgeRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 16,
+    gap: 6,
+    marginBottom: 8,
+  },
+  ledOrange: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: Colors.safetyOrange,
+  },
+  badgeText: {
+    fontFamily: Fonts.monoBold,
+    fontSize: 9.5,
+    color: Colors.orangeText,
+    letterSpacing: 0.6,
   },
   modalTitle: {
-    fontSize: 20,
-    fontWeight: '800',
+    fontFamily: Fonts.display,
+    fontSize: 16,
     color: Colors.textPrimary,
     marginBottom: 8,
   },
   modalBody: {
+    fontFamily: Fonts.sans,
     fontSize: 13,
     color: Colors.textSecondary,
-    textAlign: 'center',
     lineHeight: 18,
-    marginBottom: 16,
+    marginBottom: 12,
   },
   errorLog: {
-    backgroundColor: Colors.surfaceSubtle,
-    borderRadius: 12,
-    padding: 12,
-    width: '100%',
-    marginBottom: 18,
+    backgroundColor: Colors.searchWell,
+    borderRadius: 8,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: Colors.keycapBorder,
+    marginBottom: 14,
   },
   errorLogText: {
-    fontSize: 11,
-    color: Colors.textSecondary,
-    fontFamily: 'monospace',
+    fontFamily: Fonts.mono,
+    fontSize: 10,
+    color: Colors.textPrimary,
   },
-  primaryButton: {
+  fullWidth: {
+    width: '100%',
+  },
+  primaryBtnFace: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: Colors.backgroundDark,
-    borderRadius: 16,
-    paddingVertical: 14,
-    width: '100%',
-    marginBottom: 10,
+    paddingVertical: 12,
   },
-  primaryButtonText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#FFFFFF',
+  primaryBtnText: {
+    fontFamily: Fonts.monoBold,
+    fontSize: 11,
+    color: Colors.borderDark,
+    letterSpacing: 0.5,
   },
-  cancelButton: {
-    paddingVertical: 8,
+  cancelBtnFace: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
   },
-  cancelButtonText: {
-    fontSize: 13,
-    color: Colors.textSecondary,
-    fontWeight: '600',
+  cancelBtnText: {
+    fontFamily: Fonts.monoBold,
+    fontSize: 10.5,
+    color: Colors.textPrimary,
+    letterSpacing: 0.6,
   },
 });

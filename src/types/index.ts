@@ -28,13 +28,19 @@ export interface SettingItem {
   stepOrder?: number;         // Step order in the banking prep wizard (1, 2, ...)
   isCustom?: boolean;         // Flag indicating user-created custom setting
   createdAt?: number;         // Creation timestamp
+  directToggleKey?: string;   // Android settings key, e.g. "development_settings_enabled"
+  directToggleTable?: 'global' | 'secure'; // Global or Secure settings table
 }
+
+export type KeySoundProfile = 'thock' | 'clicky' | 'beep' | 'mute';
 
 export interface UserPreferences {
   pinnedSettingIds: string[];
   frequentlyUsed: Record<string, number>;
   themeMode: 'dark' | 'light' | 'system';
   enableHaptics: boolean;
+  soundProfile?: KeySoundProfile;
+  soundVolume?: number;
   hasSeenBankingOnboarding: boolean;
   lastOpenedTimestamp?: number;
 }

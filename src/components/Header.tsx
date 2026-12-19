@@ -1,8 +1,9 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { Colors } from '../theme/colors';
+import { Colors, Fonts } from '../theme/colors';
 import { DeviceContext } from '../types';
+import { TactileKey } from './TactileKey';
 
 interface HeaderProps {
   deviceContext: DeviceContext;
@@ -15,104 +16,115 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenDiagnostics,
   onOpenAddModal,
 }) => {
+  const osBadgeLabel = deviceContext.brand.toLowerCase().includes('samsung')
+    ? `ONE UI ${deviceContext.osVersion}`
+    : `API ${deviceContext.apiLevel || deviceContext.osVersion}`;
+
   return (
-    <View style={styles.container}>
-      {/* Top Action Row with App Title and Right Action Buttons */}
-      <View style={styles.topRow}>
+    <View style={styles.wrapper}>
+      <View style={styles.container}>
         <View style={styles.titleWrapper}>
-          <Text style={styles.appTitle}>Redirect</Text>
-          <Text style={styles.appSubtitle}>System Deep Links</Text>
+          <Text style={styles.modelLabel}>MODEL RD-01</Text>
+          <Text style={styles.appTitle}>REDIRECT</Text>
         </View>
 
-        <View style={styles.rightActionsRow}>
-          <TouchableOpacity
-            style={styles.sharpPillButton}
-            onPress={onOpenAddModal}
-            activeOpacity={0.8}
-          >
-            <MaterialCommunityIcons name="plus" size={16} color={Colors.textPrimary} />
-            <Text style={styles.sharpPillText}>Add</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.sharpIconButton}
+        <View style={styles.rightRow}>
+          <TactileKey
             onPress={onOpenDiagnostics}
-            activeOpacity={0.8}
+            faceColor={Colors.keycap}
+            lipColor={Colors.keycapLip}
+            borderColor={Colors.keycapBorder}
+            borderRadius={8}
+            lipHeight={2}
+            surfaceStyle={styles.statusBadge}
+            accessibilityLabel="Device info and quick tiles"
           >
-            <MaterialCommunityIcons name="cog-outline" size={20} color={Colors.textPrimary} />
-          </TouchableOpacity>
+            <View style={styles.ledDot} />
+            <Text style={styles.statusBadgeText} numberOfLines={1}>
+              {osBadgeLabel.toUpperCase()}
+            </Text>
+          </TactileKey>
+
+          <TactileKey
+            onPress={onOpenAddModal}
+            faceColor={Colors.keycap}
+            lipColor={Colors.keycapLip}
+            borderColor={Colors.keycapBorder}
+            borderRadius={8}
+            lipHeight={2}
+            surfaceStyle={styles.iconKey}
+            accessibilityLabel="Add custom shortcut"
+          >
+            <MaterialCommunityIcons name="plus" size={17} color={Colors.textPrimary} />
+          </TactileKey>
         </View>
       </View>
+      <View style={styles.bottomRule} />
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    paddingHorizontal: 16,
-    paddingTop: 8,
-    paddingBottom: 12,
+  wrapper: {
+    backgroundColor: Colors.canvas,
   },
-  topRow: {
+  container: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-end',
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 12,
   },
   titleWrapper: {
-    justifyContent: 'center',
+    flex: 1,
+    paddingRight: 8,
+  },
+  modelLabel: {
+    fontFamily: Fonts.mono,
+    fontSize: 10,
+    letterSpacing: 1.4,
+    color: Colors.textSecondary,
+    marginBottom: 2,
   },
   appTitle: {
-    fontSize: 28,
-    fontWeight: '900',
+    fontFamily: Fonts.display,
+    fontSize: 22,
     color: Colors.textPrimary,
-    letterSpacing: -0.6,
+    letterSpacing: 0.4,
   },
-  appSubtitle: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: Colors.textSecondary,
-    letterSpacing: 0.2,
-    marginTop: -2,
-  },
-  rightActionsRow: {
+  rightRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
   },
-  sharpPillButton: {
+  statusBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    backgroundColor: Colors.glassCard,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 4, // Sharp corners
-    borderWidth: 1,
-    borderColor: Colors.glassBorder,
-    shadowColor: Colors.glassShadow,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 1,
-    shadowRadius: 4,
-    elevation: 2,
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
   },
-  sharpPillText: {
-    fontSize: 13,
-    fontWeight: '700',
+  ledDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: Colors.ledGreen,
+  },
+  statusBadgeText: {
+    fontFamily: Fonts.monoBold,
+    fontSize: 10,
     color: Colors.textPrimary,
+    letterSpacing: 0.4,
   },
-  sharpIconButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 4, // Sharp corners
-    backgroundColor: Colors.glassCard,
-    borderWidth: 1,
-    borderColor: Colors.glassBorder,
+  iconKey: {
+    width: 32,
+    height: 32,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: Colors.glassShadow,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 1,
-    shadowRadius: 4,
-    elevation: 2,
+  },
+  bottomRule: {
+    height: 1,
+    backgroundColor: Colors.divider,
   },
 });

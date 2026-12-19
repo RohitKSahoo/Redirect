@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.widget.RemoteViews
 import org.json.JSONArray
 import org.json.JSONObject
@@ -33,10 +34,10 @@ class RedirectBentoWidget : AppWidgetProvider() {
             val pinnedJsonStr = prefs.getString("pinned_shortcuts_json", null)
 
             val slotViews = listOf(
-                Pair(R.id.widget_slot_0, R.id.widget_slot_0_title),
-                Pair(R.id.widget_slot_1, R.id.widget_slot_1_title),
-                Pair(R.id.widget_slot_2, R.id.widget_slot_2_title),
-                Pair(R.id.widget_slot_3, R.id.widget_slot_3_title),
+                Triple(R.id.widget_slot_0, R.id.widget_slot_0_title, R.id.widget_slot_0_icon),
+                Triple(R.id.widget_slot_1, R.id.widget_slot_1_title, R.id.widget_slot_1_icon),
+                Triple(R.id.widget_slot_2, R.id.widget_slot_2_title, R.id.widget_slot_2_icon),
+                Triple(R.id.widget_slot_3, R.id.widget_slot_3_title, R.id.widget_slot_3_icon),
             )
 
             var itemsArray: JSONArray? = null
@@ -49,7 +50,7 @@ class RedirectBentoWidget : AppWidgetProvider() {
             }
 
             for (i in 0..3) {
-                val (slotLayoutId, slotTitleId) = slotViews[i]
+                val (slotLayoutId, slotTitleId, slotIconId) = slotViews[i]
                 val item = if (itemsArray != null && i < itemsArray.length()) {
                     itemsArray.optJSONObject(i)
                 } else null
@@ -59,14 +60,19 @@ class RedirectBentoWidget : AppWidgetProvider() {
                     val action = item.optString("action", "android.settings.SETTINGS")
                     val pkg = item.optString("packageName").takeIf { it.isNotBlank() }
                     val cls = item.optString("className").takeIf { it.isNotBlank() }
+                    val dataUri = item.optString("dataUri").takeIf { it.isNotBlank() }
                     val fallback = item.optString("fallbackAction", "android.settings.SETTINGS")
 
                     views.setTextViewText(slotTitleId, title)
+                    val iconRes = TileIconHelper.resolveIconResId(item) ?: R.drawable.ic_quick_tile
+                    views.setImageViewResource(slotIconId, iconRes)
+                    views.setInt(slotIconId, "setColorFilter", Color.parseColor("#0F172A"))
 
                     val intent = Intent(context, RedirectLauncherActivity::class.java).apply {
                         putExtra("action", action)
                         putExtra("packageName", pkg)
                         putExtra("className", cls)
+                        putExtra("dataUri", dataUri)
                         putExtra("fallbackAction", fallback)
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                     }
@@ -80,6 +86,8 @@ class RedirectBentoWidget : AppWidgetProvider() {
                     views.setOnClickPendingIntent(slotLayoutId, pendingIntent)
                 } else {
                     views.setTextViewText(slotTitleId, "+ Add Pin")
+                    views.setImageViewResource(slotIconId, R.drawable.ic_quick_tile)
+                    views.setInt(slotIconId, "setColorFilter", Color.parseColor("#64748B"))
                     val appIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                     }

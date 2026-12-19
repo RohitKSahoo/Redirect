@@ -16,9 +16,10 @@ class RedirectLauncherActivity : Activity() {
         val targetAction = intent.getStringExtra("action") ?: Settings.ACTION_SETTINGS
         val targetPackage = intent.getStringExtra("packageName")
         val targetClass = intent.getStringExtra("className")
+        val targetDataUri = intent.getStringExtra("dataUri")
         val fallbackAction = intent.getStringExtra("fallbackAction") ?: Settings.ACTION_SETTINGS
 
-        launchDeepSetting(targetAction, targetPackage, targetClass, fallbackAction)
+        launchDeepSetting(targetAction, targetPackage, targetClass, targetDataUri, fallbackAction)
         finish()
     }
 
@@ -26,17 +27,26 @@ class RedirectLauncherActivity : Activity() {
         action: String,
         pkg: String?,
         cls: String?,
+        dataUri: String?,
         fallback: String
     ) {
+        val parsedUri = dataUri?.takeIf { it.isNotBlank() }?.let {
+            try { Uri.parse(it) } catch (_: Exception) { null }
+        }
+        var restrictedError = false
+
         // Attempt 1: Explicit component (Package + Class) if specified
         if (!pkg.isNullOrBlank() && !cls.isNullOrBlank()) {
             try {
                 val explicitIntent = Intent().apply {
                     component = ComponentName(pkg, cls)
+                    if (parsedUri != null) data = parsedUri
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 }
                 startActivity(explicitIntent)
                 return
+            } catch (e: SecurityException) {
+                restrictedError = true
             } catch (e: Exception) {
                 // Fallback to standard action
             }
@@ -48,10 +58,15 @@ class RedirectLauncherActivity : Activity() {
                 if (!pkg.isNullOrBlank()) {
                     setPackage(pkg)
                 }
+                if (parsedUri != null) {
+                    data = parsedUri
+                }
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
             startActivity(actionIntent)
             return
+        } catch (e: SecurityException) {
+            restrictedError = true
         } catch (e: Exception) {
             // Action not found on this device skin
         }
@@ -62,7 +77,12 @@ class RedirectLauncherActivity : Activity() {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
             startActivity(fallbackIntent)
-            Toast.makeText(this, "Target screen unavailable; opened Settings.", Toast.LENGTH_SHORT).show()
+            val msg = if (restrictedError) {
+                "Target OEM screen is restricted; opened Settings."
+            } else {
+                "Target screen unavailable; opened Settings."
+            }
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
             Toast.makeText(this, "Unable to launch settings screen.", Toast.LENGTH_SHORT).show()
         }

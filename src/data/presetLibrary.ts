@@ -36,6 +36,7 @@ export const PRESET_LIBRARY: Omit<SettingItem, 'id'>[] = [
     isBankingCritical: false,
     intent: {
       action: 'android.settings.USAGE_ACCESS_SETTINGS',
+      fallbackActions: ['android.settings.SECURITY_SETTINGS'],
     },
     keywords: ['usage', 'access', 'screen', 'time', 'digital', 'wellbeing', 'track'],
   },
@@ -61,6 +62,7 @@ export const PRESET_LIBRARY: Omit<SettingItem, 'id'>[] = [
     isBankingCritical: false,
     intent: {
       action: 'android.settings.CAST_SETTINGS',
+      fallbackActions: ['android.settings.DISPLAY_SETTINGS'],
     },
     keywords: ['cast', 'screen', 'mirror', 'tv', 'chromecast', 'display'],
   },
@@ -73,6 +75,7 @@ export const PRESET_LIBRARY: Omit<SettingItem, 'id'>[] = [
     isBankingCritical: false,
     intent: {
       action: 'android.settings.DISPLAY_SETTINGS',
+      fallbackActions: ['android.settings.SETTINGS'],
     },
     keywords: ['display', 'refresh', 'rate', 'hz', 'rotate', 'resolution', 'screen'],
   },
@@ -85,6 +88,7 @@ export const PRESET_LIBRARY: Omit<SettingItem, 'id'>[] = [
     isBankingCritical: false,
     intent: {
       action: 'android.settings.BLUETOOTH_SETTINGS',
+      fallbackActions: ['android.settings.WIRELESS_SETTINGS'],
     },
     keywords: ['bluetooth', 'audio', 'headphones', 'pair', 'tws'],
   },
@@ -97,6 +101,7 @@ export const PRESET_LIBRARY: Omit<SettingItem, 'id'>[] = [
     isBankingCritical: false,
     intent: {
       action: 'android.settings.WIFI_SETTINGS',
+      fallbackActions: ['android.settings.WIRELESS_SETTINGS'],
     },
     keywords: ['wifi', 'network', 'internet', 'hotspot', 'tethering'],
   },

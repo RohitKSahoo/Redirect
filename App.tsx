@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   StyleSheet,
   View,
@@ -7,48 +7,85 @@ import {
   Alert,
   Platform,
   StatusBar as RNStatusBar,
-  TouchableOpacity,
+  Pressable,
+  BackHandler,
+  AppState,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import * as Haptics from 'expo-haptics';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { Colors } from './src/theme/colors';
+import { useFonts } from 'expo-font';
+import { Syncopate_700Bold } from '@expo-google-fonts/syncopate';
+import { SpaceMono_400Regular, SpaceMono_700Bold } from '@expo-google-fonts/space-mono';
+import { SpaceGrotesk_500Medium, SpaceGrotesk_700Bold } from '@expo-google-fonts/space-grotesk';
+import { Colors, Fonts } from './src/theme/colors';
 import { SETTINGS_REGISTRY } from './src/data/settingsRegistry';
-import { SettingCategory, SettingItem, DeviceContext, UserPreferences } from './src/types';
+import { SettingCategory, SettingItem, DeviceContext, UserPreferences, KeySoundProfile } from './src/types';
+import { SoundProvider } from './src/context/SoundContext';
 import { Header } from './src/components/Header';
+import { BankingSwitchModule } from './src/components/BankingSwitchModule';
 import { SearchBar } from './src/components/SearchBar';
-import { FilterDropdown } from './src/components/FilterDropdown';
 import { StarredCarousel } from './src/components/StarredCarousel';
-import { CollapsibleCategorySection } from './src/components/CollapsibleCategorySection';
-import { SettingActionCard } from './src/components/SettingActionCard';
+import { TactileKey } from './src/components/TactileKey';
 import { SettingsModal } from './src/components/SettingsModal';
 import { IntentErrorModal } from './src/components/IntentErrorModal';
 import { AddCustomSettingModal } from './src/components/AddCustomSettingModal';
 import { QuickTileAssignModal } from './src/components/QuickTileAssignModal';
 import { CardActionsModal } from './src/components/CardActionsModal';
+import { StealthShieldScreen } from './src/screens/StealthShieldScreen';
 import { launchSettingsIntent } from './src/services/intentService';
 import { getDeviceContext } from './src/services/deviceService';
 import { StorageService } from './src/services/storageService';
 import { NativeBridge } from './src/services/nativeBridgeService';
 
-const CATEGORY_CONFIG: { key: string; title: string; icon: string }[] = [
-  { key: 'custom', title: 'Custom Shortcuts', icon: 'tune' },
-  { key: 'banking', title: 'Banking & UPI Security', icon: 'shield-check-outline' },
-  { key: 'developer', title: 'Developer & Debugging', icon: 'code-tags' },
-  { key: 'permissions', title: 'Special App Permissions', icon: 'layers-outline' },
-  { key: 'privacy', title: 'Privacy & Sensors', icon: 'shield-lock-outline' },
-  { key: 'system', title: 'System & Battery', icon: 'cellphone-cog' },
+const FILTER_CHIPS: { key: SettingCategory; label: string }[] = [
+  { key: 'all', label: 'ALL' },
+  { key: 'banking', label: 'BANKING' },
+  { key: 'developer', label: 'DEV' },
+  { key: 'permissions', label: 'PERMS' },
+  { key: 'privacy', label: 'PRIVACY' },
+  { key: 'system', label: 'SYSTEM' },
 ];
 
+function getRowSubtitle(item: SettingItem, deviceContext: DeviceContext): string {
+  const brandTag = deviceContext.brand.toLowerCase().includes('samsung')
+    ? 'ONE UI'
+    : deviceContext.brand.toUpperCase().slice(0, 10);
+
+  if (item.isCustom) return 'CUSTOM • INTENT';
+  if (item.id === 'wireless_debugging') return 'ANDROID 11+';
+  if (item.directToggleKey) return `${brandTag} • DIRECT TOGGLE`;
+  if (item.intent.fallbackActions && item.intent.fallbackActions.length > 0) {
+    return item.id === 'overlay_permission' ? `${brandTag} • DIRECT` : 'FALLBACK READY';
+  }
+  return `${brandTag} • DIRECT`;
+}
+
 export default function App() {
+  const [fontsLoaded] = useFonts({
+    Syncopate_700Bold,
+    SpaceMono_400Regular,
+    SpaceMono_700Bold,
+    SpaceGrotesk_500Medium,
+    SpaceGrotesk_700Bold,
+  });
+
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<SettingCategory>('all');
-  const [pinnedIds, setPinnedIds] = useState<string[]>(['dev_options', 'accessibility_settings']);
-  const [expandedCategories, setExpandedCategories] = useState<Record<string, boolean>>({});
+  const [pinnedIds, setPinnedIds] = useState<string[]>([
+    'overlay_permission',
+    'unknown_sources',
+    'notification_access',
+  ]);
+  const [hasLoadedStorage, setHasLoadedStorage] = useState(false);
+  const [hapticsEnabled, setHapticsEnabled] = useState(true);
+  const [soundProfile, setSoundProfileState] = useState<KeySoundProfile>('thock');
+  const [soundVolume, setSoundVolumeState] = useState(0.8);
+  const [isSliderActive, setIsSliderActive] = useState(false);
+  const [toggleRefreshTick, setToggleRefreshTick] = useState(0);
+  const [usbArmed, setUsbArmed] = useState(false);
+
   const [customSettings, setCustomSettings] = useState<SettingItem[]>([]);
   const [addModalVisible, setAddModalVisible] = useState(false);
-  const [filterDropdownVisible, setFilterDropdownVisible] = useState(false);
-  const [filterAnchor, setFilterAnchor] = useState<{ x: number; y: number; width: number; height: number } | undefined>();
   const [settingsVisible, setSettingsVisible] = useState(false);
   const [errorModalVisible, setErrorModalVisible] = useState(false);
   const [errorModalTarget, setErrorModalTarget] = useState<{ title: string; message?: string }>({
@@ -56,6 +93,7 @@ export default function App() {
   });
 
   // Home Screen & Quick Settings Tile modal states
+  const [currentScreen, setCurrentScreen] = useState<'home' | 'shield'>('home');
   const [quickTileModalVisible, setQuickTileModalVisible] = useState(false);
   const [quickTileTargetItem, setQuickTileTargetItem] = useState<SettingItem | null>(null);
   const [cardActionsModalVisible, setCardActionsModalVisible] = useState(false);
@@ -63,28 +101,94 @@ export default function App() {
 
   const deviceContext: DeviceContext = useMemo(() => getDeviceContext(), []);
 
-  // Compute safe top padding directly from native Android StatusBar API
   const topInset = useMemo(() => {
     if (Platform.OS === 'android') {
-      return (RNStatusBar.currentHeight || 28) + 12;
+      return (RNStatusBar.currentHeight || 28) + 6;
     }
     return 44;
   }, []);
 
   // Load preferences and custom items from AsyncStorage on mount
   useEffect(() => {
-    StorageService.getPreferences().then((prefs: UserPreferences) => {
+    Promise.all([
+      StorageService.getPreferences(),
+      StorageService.getCustomSettings(),
+    ]).then(([prefs, items]: [UserPreferences, SettingItem[]]) => {
       if (prefs.pinnedSettingIds) {
         setPinnedIds(prefs.pinnedSettingIds);
       }
-    });
-
-    StorageService.getCustomSettings().then((items: SettingItem[]) => {
+      if (typeof prefs.enableHaptics === 'boolean') {
+        setHapticsEnabled(prefs.enableHaptics);
+      }
+      if (prefs.soundProfile) {
+        setSoundProfileState(prefs.soundProfile);
+      }
+      if (typeof prefs.soundVolume === 'number') {
+        setSoundVolumeState(prefs.soundVolume);
+      }
       setCustomSettings(items);
+      setHasLoadedStorage(true);
     });
   }, []);
 
+  // Refresh direct toggle states when app returns to foreground
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', nextState => {
+      if (nextState === 'active') {
+        setToggleRefreshTick(t => t + 1);
+      }
+    });
+    return () => sub.remove();
+  }, []);
+
+  // Query USB Debugging state for SW-01 switch LED
+  useEffect(() => {
+    let mounted = true;
+    NativeBridge.getGlobalSetting('adb_enabled', 0).then(val => {
+      if (mounted) setUsbArmed(val === 1);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [toggleRefreshTick]);
+
+  // Handle Android hardware back button when on Stealth Shield screen
+  useEffect(() => {
+    if (currentScreen !== 'shield') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setCurrentScreen('home');
+      return true;
+    });
+    return () => sub.remove();
+  }, [currentScreen]);
+
+  const setSoundProfile = useCallback((next: KeySoundProfile) => {
+    setSoundProfileState(next);
+    StorageService.getPreferences().then(prefs =>
+      StorageService.savePreferences({ ...prefs, soundProfile: next })
+    );
+  }, []);
+
+  const volSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const setSoundVolume = useCallback((next: number) => {
+    setSoundVolumeState(next);
+    if (volSaveTimerRef.current) clearTimeout(volSaveTimerRef.current);
+    volSaveTimerRef.current = setTimeout(() => {
+      StorageService.getPreferences().then(prefs =>
+        StorageService.savePreferences({ ...prefs, soundVolume: next })
+      );
+    }, 250);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (volSaveTimerRef.current) clearTimeout(volSaveTimerRef.current);
+    };
+  }, []);
+
   const triggerHaptic = useCallback(async () => {
+    if (!hapticsEnabled) return;
     if (Platform.OS === 'android' || Platform.OS === 'ios') {
       try {
         await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -92,12 +196,21 @@ export default function App() {
         // Ignore haptics errors on unsupported devices
       }
     }
-  }, []);
+  }, [hapticsEnabled]);
 
-  // Combined setting list: Custom items first, then registry
   const allAvailableSettings = useMemo(() => {
     return [...customSettings, ...SETTINGS_REGISTRY];
   }, [customSettings]);
+
+  // Hero switch items
+  const usbSwitchItem = useMemo(
+    () => SETTINGS_REGISTRY.find(s => s.id === 'usb_debugging') || SETTINGS_REGISTRY[0],
+    []
+  );
+  const accessibilitySwitchItem = useMemo(
+    () => SETTINGS_REGISTRY.find(s => s.id === 'accessibility_settings') || SETTINGS_REGISTRY[1],
+    []
+  );
 
   const handleLaunchItem = useCallback(async (item: SettingItem) => {
     await triggerHaptic();
@@ -113,11 +226,38 @@ export default function App() {
     }
   }, [triggerHaptic]);
 
+  const handlePressUsbSwitch = useCallback(async () => {
+    await triggerHaptic();
+    const hasPerm = await NativeBridge.hasWriteSecureSettingsPermission();
+    if (hasPerm) {
+      const current = await NativeBridge.getGlobalSetting('adb_enabled', 0);
+      const nextVal = current === 1 ? 0 : 1;
+      const ok = await NativeBridge.setGlobalSetting('adb_enabled', nextVal);
+      if (ok) {
+        setUsbArmed(nextVal === 1);
+        setToggleRefreshTick(t => t + 1);
+        return;
+      }
+    }
+    // Fallback: open Developer Options screen directly
+    handleLaunchItem(usbSwitchItem);
+  }, [triggerHaptic, handleLaunchItem, usbSwitchItem]);
+
   const handleTogglePin = useCallback(async (id: string) => {
     await triggerHaptic();
     const updated = await StorageService.togglePin(id);
     setPinnedIds(updated);
   }, [triggerHaptic]);
+
+  const handleToggleHaptics = useCallback(async () => {
+    const next = !hapticsEnabled;
+    setHapticsEnabled(next);
+    const prefs = await StorageService.getPreferences();
+    await StorageService.savePreferences({ ...prefs, enableHaptics: next });
+    if (next && (Platform.OS === 'android' || Platform.OS === 'ios')) {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    }
+  }, [hapticsEnabled]);
 
   const handleAddCustomItem = useCallback(async (item: SettingItem) => {
     await triggerHaptic();
@@ -139,7 +279,15 @@ export default function App() {
             const updated = await StorageService.deleteCustomSetting(item.id);
             setCustomSettings(updated);
             if (pinnedIds.includes(item.id)) {
-              handleTogglePin(item.id);
+              await handleTogglePin(item.id);
+            }
+            const slots = await NativeBridge.getQuickTileSlots();
+            const slotNums: (1 | 2 | 3)[] = [1, 2, 3];
+            for (const slotNum of slotNums) {
+              const slotItem = slots[`slot${slotNum}`];
+              if (slotItem?.id === item.id) {
+                await NativeBridge.setQuickTileSlot(slotNum, null);
+              }
             }
           },
         },
@@ -147,33 +295,36 @@ export default function App() {
     );
   }, [pinnedIds, handleTogglePin, triggerHaptic]);
 
-  const handleToggleCategory = useCallback(async (key: string) => {
-    await triggerHaptic();
-    setExpandedCategories(prev => ({
-      ...prev,
-      [key]: !prev[key],
-    }));
-  }, [triggerHaptic]);
-
-  // Automatically sync pinned items to Android Native SharedPreferences (for Bento and 1x1 widgets)
+  // Automatically sync pinned items to Android Native SharedPreferences
   useEffect(() => {
+    if (!hasLoadedStorage) return;
     if (Platform.OS === 'android') {
-      const pinnedList = allAvailableSettings.filter(s => pinnedIds.includes(s.id));
+      const pinnedList = pinnedIds
+        .map(id => allAvailableSettings.find(s => s.id === id))
+        .filter((s): s is SettingItem => Boolean(s));
       NativeBridge.syncShortcutsToNative(pinnedList);
     }
-  }, [pinnedIds, allAvailableSettings]);
+  }, [hasLoadedStorage, pinnedIds, allAvailableSettings]);
 
-  // Filtered settings
+  // Starred shortcuts list (preserves user's pin order)
+  const starredSettings = useMemo(() => {
+    return pinnedIds
+      .map(id => allAvailableSettings.find(item => item.id === id))
+      .filter((item): item is SettingItem => Boolean(item));
+  }, [allAvailableSettings, pinnedIds]);
+
+  // Filtered settings list for hardware plate
   const filteredSettings = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     return allAvailableSettings.filter(item => {
-      // Category check
       if (selectedCategory !== 'all') {
-        if (selectedCategory === 'banking' && !item.isBankingCritical) return false;
-        if (selectedCategory !== 'banking' && item.category !== selectedCategory) return false;
+        if (selectedCategory === 'banking') {
+          if (item.category !== 'banking' && !item.isBankingCritical) return false;
+        } else if (item.category !== selectedCategory) {
+          return false;
+        }
       }
 
-      // Query check
       if (!query) return true;
       const matchTitle = item.title.toLowerCase().includes(query);
       const matchDesc = item.shortDescription.toLowerCase().includes(query);
@@ -182,36 +333,34 @@ export default function App() {
     });
   }, [allAvailableSettings, searchQuery, selectedCategory]);
 
-  // Starred shortcuts list for the carousel
-  const starredSettings = useMemo(() => {
-    return allAvailableSettings.filter(item => pinnedIds.includes(item.id));
-  }, [allAvailableSettings, pinnedIds]);
+  if (!fontsLoaded) {
+    return <View style={styles.loadingCanvas} />;
+  }
 
-  // Grouped categories for collapsible accordions (collapsed by default)
-  const groupedCategories = useMemo(() => {
-    const isSearching = searchQuery.trim().length > 0;
-    return CATEGORY_CONFIG.map(cat => {
-      const items = filteredSettings.filter(item => {
-        if (cat.key === 'custom') return !!item.isCustom;
-        if (cat.key === 'banking') return !item.isCustom && item.isBankingCritical;
-        return !item.isCustom && !item.isBankingCritical && item.category === cat.key;
-      });
-      return {
-        ...cat,
-        items,
-        count: items.length,
-        isCollapsed: isSearching ? false : !expandedCategories[cat.key],
-      };
-    }).filter(cat => cat.count > 0);
-  }, [filteredSettings, searchQuery, expandedCategories]);
+  if (currentScreen === 'shield') {
+    return (
+      <SoundProvider
+        soundProfile={soundProfile}
+        soundVolume={soundVolume}
+        hapticsEnabled={hapticsEnabled}
+        setSoundProfile={setSoundProfile}
+        setSoundVolume={setSoundVolume}
+      >
+        <StealthShieldScreen onBack={() => setCurrentScreen('home')} />
+      </SoundProvider>
+    );
+  }
 
   return (
-    <View style={[styles.mainContainer, { paddingTop: topInset }]}>
+    <SoundProvider
+      soundProfile={soundProfile}
+      soundVolume={soundVolume}
+      hapticsEnabled={hapticsEnabled}
+      setSoundProfile={setSoundProfile}
+      setSoundVolume={setSoundVolume}
+    >
+      <View style={[styles.mainContainer, { paddingTop: topInset }]}>
       <StatusBar style="dark" />
-
-      {/* Decorative ambient glass light blobs in background */}
-      <View style={styles.ambientGlowTop} />
-      <View style={styles.ambientGlowCenter} />
 
       {/* Header */}
       <Header
@@ -220,35 +369,33 @@ export default function App() {
         onOpenAddModal={() => setAddModalVisible(true)}
       />
 
-      {/* Search Bar with Category Filter Tune Button */}
-      <SearchBar
-        value={searchQuery}
-        onChangeText={setSearchQuery}
-        onClear={() => setSearchQuery('')}
-        onFilterPress={() => setFilterDropdownVisible(prev => !prev)}
-        onLayoutFilterButton={layout => setFilterAnchor(layout)}
-        selectedCategory={selectedCategory}
-      />
-
-      {/* Active Category Filter Chip Banner */}
-      {selectedCategory !== 'all' && (
-        <View style={styles.activeFilterBanner}>
-          <Text style={styles.activeFilterText}>
-            Showing: <Text style={styles.activeFilterBold}>{selectedCategory.toUpperCase()}</Text>
-          </Text>
-          <TouchableOpacity onPress={() => setSelectedCategory('all')}>
-            <MaterialCommunityIcons name="close-circle" size={16} color={Colors.textPrimary} />
-          </TouchableOpacity>
-        </View>
-      )}
-
-      {/* Main Vertical Scroll Container */}
+      {/* Main Scroll Area */}
       <ScrollView
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        scrollEnabled={!isSliderActive}
       >
-        {/* Starred Carousel - pinned shortcuts right above all categories */}
+        {/* Recessed Hardware Hero + Dual Mechanical Switches */}
+        <BankingSwitchModule
+          usbItem={usbSwitchItem}
+          accessibilityItem={accessibilitySwitchItem}
+          usbArmed={usbArmed}
+          onSliderActiveChange={setIsSliderActive}
+          onPressUsb={handlePressUsbSwitch}
+          onLongPressUsb={() => {
+            setCardActionsTargetItem(usbSwitchItem);
+            setCardActionsModalVisible(true);
+          }}
+          onPressAccessibility={() => handleLaunchItem(accessibilitySwitchItem)}
+          onLongPressAccessibility={() => {
+            setCardActionsTargetItem(accessibilitySwitchItem);
+            setCardActionsModalVisible(true);
+          }}
+        />
+
+        {/* Pinned Mechanical Keycaps (BANK-A) */}
         <StarredCarousel
           starredItems={starredSettings}
           onLaunchItem={handleLaunchItem}
@@ -259,55 +406,113 @@ export default function App() {
           }}
         />
 
-        {/* Collapsible Category Sections with 2-column Bento Grid */}
-        {groupedCategories.length > 0 ? (
-          groupedCategories.map(cat => (
-            <CollapsibleCategorySection
-              key={cat.key}
-              title={cat.title}
-              icon={cat.icon}
-              count={cat.count}
-              isCollapsed={cat.isCollapsed}
-              onToggle={() => handleToggleCategory(cat.key)}
-            >
-              <View style={styles.gridRow}>
-                {cat.items.map(item => (
-                  <View key={item.id} style={styles.gridCol}>
-                    <SettingActionCard
-                      item={item}
-                      isPinned={pinnedIds.includes(item.id)}
-                      onPress={() => handleLaunchItem(item)}
-                      onTogglePin={() => handleTogglePin(item.id)}
-                      onDelete={item.isCustom ? () => handleDeleteCustomItem(item) : undefined}
-                      onOptionsPress={() => {
-                        setCardActionsTargetItem(item);
-                        setCardActionsModalVisible(true);
-                      }}
-                    />
-                  </View>
-                ))}
-              </View>
-            </CollapsibleCategorySection>
-          ))
+        {/* Sunken Search Well */}
+        <SearchBar
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          onClear={() => setSearchQuery('')}
+        />
+
+        {/* Mechanical Filter Keycaps Row */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.filterChipsRow}
+        >
+          {FILTER_CHIPS.map(chip => {
+            const isActive = selectedCategory === chip.key;
+            return (
+              <TactileKey
+                key={chip.key}
+                onPress={() => setSelectedCategory(chip.key)}
+                faceColor={isActive ? Colors.charcoal : Colors.keycap}
+                lipColor={isActive ? Colors.charcoalLip : Colors.keycapLip}
+                borderColor={isActive ? Colors.borderDark : Colors.keycapBorder}
+                borderRadius={7}
+                lipHeight={2}
+                haptic={hapticsEnabled ? 'light' : 'none'}
+                surfaceStyle={styles.filterChipFace}
+              >
+                <Text
+                  style={[
+                    styles.filterChipText,
+                    isActive && styles.filterChipTextActive,
+                  ]}
+                >
+                  {chip.label}
+                </Text>
+              </TactileKey>
+            );
+          })}
+        </ScrollView>
+
+        {/* Grouped Hardware Action List Plate */}
+        {filteredSettings.length > 0 ? (
+          <View style={styles.listPlateOuter}>
+            <View style={styles.listPlateLip} />
+            <View style={styles.listPlate}>
+              {filteredSettings.map((item, idx) => {
+                const isLast = idx === filteredSettings.length - 1;
+                return (
+                  <Pressable
+                    key={item.id}
+                    onPress={() => {
+                      if (soundProfile !== 'mute') {
+                        NativeBridge.playKeySound(soundProfile, soundVolume, 0);
+                      }
+                      handleLaunchItem(item);
+                    }}
+                    onLongPress={() => {
+                      triggerHaptic();
+                      setCardActionsTargetItem(item);
+                      setCardActionsModalVisible(true);
+                    }}
+                    style={({ pressed }) => [
+                      styles.listRow,
+                      !isLast && styles.listRowBorder,
+                      pressed && styles.listRowPressed,
+                    ]}
+                  >
+                    <View style={styles.listRowLeft}>
+                      <Text style={styles.listRowTitle} numberOfLines={1}>
+                        {item.title}
+                      </Text>
+                      <Text style={styles.listRowSub} numberOfLines={1}>
+                        {getRowSubtitle(item, deviceContext)}
+                      </Text>
+                    </View>
+                    <Text style={styles.listRowGo}>GO →</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
         ) : (
-          <View style={styles.emptyContainer}>
-            <Text style={styles.emptyTitle}>No matching settings</Text>
+          <View style={styles.emptyCard}>
+            <Text style={styles.emptyTitle}>NO MATCHING KEYS</Text>
             <Text style={styles.emptySubtitle}>
-              Try searching or tap "+ Add" in the top header to create a custom shortcut.
+              Try another query or press + to map a custom intent.
             </Text>
           </View>
         )}
       </ScrollView>
 
-      {/* Anchored Dropdown from Tune Icon */}
-      <FilterDropdown
-        visible={filterDropdownVisible}
-        onClose={() => setFilterDropdownVisible(false)}
-        selectedCategory={selectedCategory}
-        onSelectCategory={setSelectedCategory}
-        anchorPosition={filterAnchor}
-      />
+      {/* Hardware Footer Status Bar */}
+      <View style={styles.footerBar}>
+        <Text style={styles.footerText}>ZERO PERMISSIONS • OFFLINE</Text>
+        <Pressable onPress={handleToggleHaptics} hitSlop={8}>
+          <Text
+            style={[
+              styles.footerText,
+              !hapticsEnabled && styles.footerTextMuted,
+            ]}
+          >
+            {hapticsEnabled ? 'TACTILE HAPTIC' : 'HAPTIC OFF'}
+          </Text>
+        </Pressable>
+      </View>
 
+      {/* Modals */}
       <AddCustomSettingModal
         visible={addModalVisible}
         onClose={() => setAddModalVisible(false)}
@@ -333,7 +538,6 @@ export default function App() {
         }}
       />
 
-      {/* Quick Action Sheet for 1-Tap Home Screen Pinning, Tile assigning, etc. */}
       <CardActionsModal
         visible={cardActionsModalVisible}
         item={cardActionsTargetItem}
@@ -346,10 +550,14 @@ export default function App() {
           setQuickTileTargetItem(item);
           setQuickTileModalVisible(true);
         }}
-        onDeleteCustom={cardActionsTargetItem?.isCustom ? () => handleDeleteCustomItem(cardActionsTargetItem) : undefined}
+        onDeleteCustom={
+          cardActionsTargetItem?.isCustom
+            ? () => handleDeleteCustomItem(cardActionsTargetItem)
+            : undefined
+        }
+        onToggleComplete={() => setToggleRefreshTick(t => t + 1)}
       />
 
-      {/* Quick Settings Notification Panel Tile Manager Modal */}
       <QuickTileAssignModal
         visible={quickTileModalVisible}
         targetItem={quickTileTargetItem}
@@ -358,84 +566,147 @@ export default function App() {
           setQuickTileTargetItem(null);
         }}
       />
-    </View>
+      </View>
+    </SoundProvider>
   );
 }
 
 const styles = StyleSheet.create({
+  loadingCanvas: {
+    flex: 1,
+    backgroundColor: Colors.canvas,
+  },
   mainContainer: {
     flex: 1,
     backgroundColor: Colors.canvas,
-    position: 'relative',
-  },
-  ambientGlowTop: {
-    position: 'absolute',
-    top: -40,
-    right: -40,
-    width: 220,
-    height: 220,
-    borderRadius: 110, // Restored smooth circular glow
-    backgroundColor: 'rgba(255, 255, 255, 0.7)',
-  },
-  ambientGlowCenter: {
-    position: 'absolute',
-    top: 260,
-    left: -60,
-    width: 260,
-    height: 260,
-    borderRadius: 130, // Restored smooth circular glow
-    backgroundColor: 'rgba(240, 245, 250, 0.9)',
-  },
-  activeFilterBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: Colors.glassCard,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    marginHorizontal: 16,
-    marginBottom: 8,
-    borderRadius: 2, // Sharp
-    borderWidth: 1,
-    borderColor: Colors.glassBorder,
-  },
-  activeFilterText: {
-    fontSize: 11,
-    color: Colors.textSecondary,
-    fontWeight: '600',
-  },
-  activeFilterBold: {
-    color: Colors.textPrimary,
-    fontWeight: '800',
   },
   scrollView: {
     flex: 1,
   },
   scrollContent: {
-    paddingTop: 4,
-    paddingBottom: 40,
+    paddingBottom: 24,
   },
-  gridRow: {
+  filterChipsRow: {
+    paddingHorizontal: 16,
+    gap: 8,
+    paddingBottom: 12,
+  },
+  filterChipFace: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  filterChipText: {
+    fontFamily: Fonts.monoBold,
+    fontSize: 10,
+    color: Colors.textPrimary,
+    letterSpacing: 0.5,
+  },
+  filterChipTextActive: {
+    color: Colors.textWhite,
+  },
+  listPlateOuter: {
+    marginHorizontal: 16,
+    paddingBottom: 3,
+    position: 'relative',
+  },
+  listPlateLip: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 3,
+    bottom: 0,
+    borderRadius: 14,
+    backgroundColor: Colors.keycapLip,
+    borderWidth: 1,
+    borderColor: Colors.keycapBorder,
+  },
+  listPlate: {
+    backgroundColor: Colors.keycap,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: Colors.keycapBorder,
+    overflow: 'hidden',
+  },
+  listRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    backgroundColor: Colors.keycap,
   },
-  gridCol: {
-    width: '50%',
+  listRowBorder: {
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.divider,
   },
-  emptyContainer: {
-    padding: 40,
+  listRowPressed: {
+    backgroundColor: Colors.tray,
+    transform: [{ translateY: 1 }],
+  },
+  listRowLeft: {
+    flex: 1,
+    paddingRight: 12,
+  },
+  listRowTitle: {
+    fontFamily: Fonts.sansBold,
+    fontSize: 14.5,
+    color: Colors.textPrimary,
+    letterSpacing: -0.2,
+  },
+  listRowSub: {
+    fontFamily: Fonts.mono,
+    fontSize: 9.5,
+    color: Colors.textSecondary,
+    marginTop: 2,
+    letterSpacing: 0.4,
+  },
+  listRowGo: {
+    fontFamily: Fonts.monoBold,
+    fontSize: 11,
+    color: Colors.orangeText,
+    letterSpacing: 0.5,
+  },
+  emptyCard: {
+    marginHorizontal: 16,
+    padding: 28,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: Colors.keycapBorder,
+    backgroundColor: Colors.tray,
     alignItems: 'center',
   },
   emptyTitle: {
-    fontSize: 16,
-    fontWeight: '800',
+    fontFamily: Fonts.monoBold,
+    fontSize: 12,
     color: Colors.textPrimary,
-    marginBottom: 6,
+    letterSpacing: 0.8,
+    marginBottom: 4,
   },
   emptySubtitle: {
-    fontSize: 13,
+    fontFamily: Fonts.sans,
+    fontSize: 12.5,
     color: Colors.textSecondary,
     textAlign: 'center',
-    lineHeight: 18,
+  },
+  footerBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderTopWidth: 1,
+    borderTopColor: Colors.divider,
+    backgroundColor: Colors.canvas,
+  },
+  footerText: {
+    fontFamily: Fonts.mono,
+    fontSize: 9.5,
+    color: Colors.textSecondary,
+    letterSpacing: 0.6,
+  },
+  footerTextMuted: {
+    color: Colors.textMuted,
+    textDecorationLine: 'line-through',
   },
 });

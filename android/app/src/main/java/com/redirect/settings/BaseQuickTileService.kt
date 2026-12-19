@@ -40,12 +40,14 @@ abstract class BaseQuickTileService : TileService() {
                 val action = json.optString("action", "android.settings.SETTINGS")
                 val pkg = json.optString("packageName").takeIf { it.isNotBlank() }
                 val cls = json.optString("className").takeIf { it.isNotBlank() }
+                val dataUri = json.optString("dataUri").takeIf { it.isNotBlank() }
                 val fallback = json.optString("fallbackAction", "android.settings.SETTINGS")
 
                 val launchIntent = Intent(this, RedirectLauncherActivity::class.java).apply {
                     putExtra("action", action)
                     putExtra("packageName", pkg)
                     putExtra("className", cls)
+                    putExtra("dataUri", dataUri)
                     putExtra("fallbackAction", fallback)
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 }
@@ -57,11 +59,19 @@ abstract class BaseQuickTileService : TileService() {
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
 
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    startActivityAndCollapse(pendingIntent)
+                val runLaunch = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        startActivityAndCollapse(pendingIntent)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        startActivityAndCollapse(launchIntent)
+                    }
+                }
+
+                if (isLocked) {
+                    unlockAndRun(runLaunch)
                 } else {
-                    @Suppress("DEPRECATION")
-                    startActivityAndCollapse(launchIntent)
+                    runLaunch()
                 }
                 return
             } catch (e: Exception) {
@@ -125,94 +135,8 @@ abstract class BaseQuickTileService : TileService() {
     }
 
     private fun getTileIcon(json: JSONObject): Icon {
-        val icon = json.optString("icon", "").lowercase()
-        val id = json.optString("id", "").lowercase()
-        val action = json.optString("action", "").lowercase()
         val title = json.optString("title", "").lowercase()
-
-        val resId = when {
-            // Bluetooth
-            icon.contains("bluetooth") || id.contains("bluetooth") || title.contains("bluetooth") || action.contains("bluetooth") ->
-                R.drawable.ic_tile_bluetooth
-
-            // NFC & Contactless
-            icon.contains("nfc") || id.contains("nfc") || title.contains("nfc") || action.contains("nfc") ->
-                R.drawable.ic_tile_nfc
-
-            // DNS / Private DNS
-            icon.contains("dns") || id.contains("dns") || title.contains("dns") ->
-                R.drawable.ic_tile_dns
-
-            // Display, Brightness & Screen
-            icon.contains("display") || icon.contains("screen") || icon.contains("rotation") || id.contains("display") || title.contains("display") || action.contains("display") ->
-                R.drawable.ic_tile_display
-
-            // Volume, Sound & Audio
-            icon.contains("volume") || icon.contains("sound") || icon.contains("audio") || id.contains("sound") || title.contains("sound") || action.contains("sound") ->
-                R.drawable.ic_tile_volume
-
-            // Storage & Files
-            icon.contains("storage") || icon.contains("memory") || icon.contains("disk") || icon.contains("harddisk") || id.contains("storage") || title.contains("storage") || action.contains("storage") ->
-                R.drawable.ic_tile_storage
-
-            // Screen Cast / Mirroring
-            icon.contains("cast") || id.contains("cast") || title.contains("cast") || action.contains("cast") ->
-                R.drawable.ic_tile_cast
-
-            // Fingerprint & Biometrics
-            icon.contains("fingerprint") || icon.contains("biometric") || id.contains("fingerprint") || title.contains("fingerprint") || title.contains("face") ->
-                R.drawable.ic_tile_fingerprint
-
-            // Alarms & Clock
-            icon.contains("clock") || icon.contains("alarm") || id.contains("alarm") || title.contains("alarm") ->
-                R.drawable.ic_tile_clock
-
-            // Developer Options
-            icon.contains("developer") || icon.contains("code") || id.contains("dev") || title.contains("developer") || action.contains("development") ->
-                R.drawable.ic_tile_developer
-
-            // Accessibility Services
-            icon.contains("human") || icon.contains("accessibility") || id.contains("accessibility") || title.contains("accessibility") ->
-                R.drawable.ic_tile_accessibility
-
-            // Wifi / Wireless Debugging
-            icon.contains("wifi") || id.contains("wireless") || title.contains("wireless") || action.contains("wireless") ->
-                R.drawable.ic_tile_wifi
-
-            // Display Over Other Apps (Overlay)
-            icon.contains("layers") || id.contains("overlay") || title.contains("overlay") || action.contains("overlay") ->
-                R.drawable.ic_tile_overlay
-
-            // Install Unknown Apps (Sideload / Package)
-            icon.contains("package") || id.contains("unknown") || title.contains("unknown") || action.contains("unknown") ->
-                R.drawable.ic_tile_package
-
-            // Notification Access & History
-            icon.contains("bell") || id.contains("notification") || title.contains("notification") || action.contains("notification") ->
-                R.drawable.ic_tile_notification
-
-            // Security & Privacy
-            icon.contains("shield") || icon.contains("lock") || id.contains("security") || title.contains("security") || action.contains("security") || id.contains("privacy") || title.contains("privacy") ->
-                R.drawable.ic_tile_security
-
-            // Location Services
-            icon.contains("gps") || icon.contains("location") || icon.contains("crosshairs") || id.contains("location") || title.contains("location") || action.contains("location") ->
-                R.drawable.ic_tile_location
-
-            // Battery Optimization
-            icon.contains("battery") || id.contains("battery") || title.contains("battery") || action.contains("battery") ->
-                R.drawable.ic_tile_battery
-
-            // Manage All Applications
-            icon.contains("apps") || id.contains("all_apps") || title.contains("all app") || action.contains("manage_all_applications") ->
-                R.drawable.ic_tile_apps
-
-            // Default Apps
-            icon.contains("phone") || icon.contains("cellphone") || id.contains("default_apps") || title.contains("default") ->
-                R.drawable.ic_tile_phone_cog
-
-            else -> null
-        }
+        val resId = TileIconHelper.resolveIconResId(json)
 
         return if (resId != null) {
             Icon.createWithResource(this, resId)

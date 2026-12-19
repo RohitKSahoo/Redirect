@@ -12,6 +12,8 @@ export const SETTINGS_REGISTRY: SettingItem[] = [
     accentColor: '#FFAB00',
     isBankingCritical: true,
     stepOrder: 1,
+    directToggleKey: 'development_settings_enabled',
+    directToggleTable: 'global',
     intent: {
       action: 'android.settings.APPLICATION_DEVELOPMENT_SETTINGS',
       fallbackActions: ['android.settings.SETTINGS'],
@@ -37,6 +39,23 @@ export const SETTINGS_REGISTRY: SettingItem[] = [
 
   // 2. DEVELOPER & DEBUGGING
   {
+    id: 'usb_debugging',
+    title: 'USB Debugging',
+    shortDescription: 'Direct toggle for adb debugging mode.',
+    detailedNote: 'Enable or disable Android Debug Bridge connection over USB cable.',
+    category: 'developer',
+    icon: 'usb',
+    accentColor: '#10B981',
+    isBankingCritical: false,
+    directToggleKey: 'adb_enabled',
+    directToggleTable: 'global',
+    intent: {
+      action: 'android.settings.APPLICATION_DEVELOPMENT_SETTINGS',
+      fallbackActions: ['android.settings.SETTINGS'],
+    },
+    keywords: ['usb', 'debugging', 'adb', 'developer'],
+  },
+  {
     id: 'wireless_debugging',
     title: 'Wireless Debugging & Network',
     shortDescription: 'Direct access to wireless pairing and network settings.',
@@ -45,8 +64,11 @@ export const SETTINGS_REGISTRY: SettingItem[] = [
     icon: 'wifi-cog',
     accentColor: '#4F75FF',
     isBankingCritical: false,
+    directToggleKey: 'adb_wifi_enabled',
+    directToggleTable: 'global',
     intent: {
       action: 'android.settings.APPLICATION_DEVELOPMENT_SETTINGS',
+      fallbackActions: ['android.settings.WIRELESS_SETTINGS', 'android.settings.SETTINGS'],
     },
     keywords: ['wireless', 'wifi', 'port', 'pairing', 'shizuku', 'adb'],
   },
@@ -110,6 +132,7 @@ export const SETTINGS_REGISTRY: SettingItem[] = [
     isBankingCritical: false,
     intent: {
       action: 'android.settings.SECURITY_SETTINGS',
+      fallbackActions: ['android.settings.SETTINGS'],
     },
     keywords: ['biometrics', 'fingerprint', 'face', 'lock', 'pin', 'password', 'encryption'],
   },
@@ -124,6 +147,7 @@ export const SETTINGS_REGISTRY: SettingItem[] = [
     isBankingCritical: false,
     intent: {
       action: 'android.settings.LOCATION_SOURCE_SETTINGS',
+      fallbackActions: ['android.settings.SETTINGS'],
     },
     keywords: ['location', 'gps', 'geo', 'maps', 'privacy'],
   },

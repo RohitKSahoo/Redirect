@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import {
   View,
   Text,
@@ -12,13 +12,15 @@ import {
   StatusBar as RNStatusBar,
   KeyboardAvoidingView,
 } from 'react-native';
-import * as Haptics from 'expo-haptics';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { Colors } from '../theme/colors';
+import { Colors, Fonts } from '../theme/colors';
 import { SettingCategory, SettingItem } from '../types';
 import { PRESET_LIBRARY } from '../data/presetLibrary';
 import { INTENT_DICTIONARY } from '../data/intentDictionary';
 import { launchSettingsIntent } from '../services/intentService';
+import { ScreenDetector, CapturedScreen } from '../services/screenDetectorService';
+import { useSound } from '../context/SoundContext';
+import { TactileKey } from './TactileKey';
 
 interface AddCustomSettingModalProps {
   visible: boolean;
@@ -37,27 +39,28 @@ interface CatalogEntry {
   action: string;
   packageName?: string;
   className?: string;
+  fallbackActions?: string[];
   keywords: string[];
   isPreset: boolean;
 }
 
 const CATEGORIES: { id: SettingCategory; label: string }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'system', label: 'System' },
-  { id: 'developer', label: 'Developer' },
-  { id: 'privacy', label: 'Privacy' },
-  { id: 'permissions', label: 'Permissions' },
-  { id: 'banking', label: 'Banking' },
+  { id: 'all', label: 'ALL' },
+  { id: 'system', label: 'SYSTEM' },
+  { id: 'developer', label: 'DEV' },
+  { id: 'privacy', label: 'PRIVACY' },
+  { id: 'permissions', label: 'PERMS' },
+  { id: 'banking', label: 'BANKING' },
 ];
 
-const ACCENT_COLORS = ['#3A86FF', '#1DB954', '#FF8A00', '#9B51E0', '#E63946', '#2EC4B6'];
+const ACCENT_COLORS = ['#FF4500', '#1A1A1A', '#2D9E38', '#C84310', '#54544E', '#8C5E3C'];
 
 const POPULAR_INTENT_ACTIONS = [
-  { label: 'Developer Options', action: 'android.settings.APPLICATION_DEVELOPMENT_SETTINGS' },
-  { label: 'Private DNS', action: 'android.settings.WIRELESS_SETTINGS' },
-  { label: 'Notification History', action: 'android.settings.NOTIFICATION_HISTORY' },
-  { label: 'Battery Saver', action: 'android.settings.BATTERY_SAVER_SETTINGS' },
-  { label: 'Special App Access', action: 'android.settings.MANAGE_ALL_APPLICATIONS_SETTINGS' },
+  { label: 'Dev Opts', action: 'android.settings.APPLICATION_DEVELOPMENT_SETTINGS' },
+  { label: '5G / Net', action: 'android.settings.NETWORK_OPERATOR_SETTINGS' },
+  { label: 'Notif Log', action: 'android.settings.NOTIFICATION_HISTORY' },
+  { label: 'Battery', action: 'android.settings.BATTERY_SAVER_SETTINGS' },
+  { label: 'All Apps', action: 'android.settings.MANAGE_ALL_APPLICATIONS_SETTINGS' },
 ];
 
 function getIconForIntent(action: string, title: string, category: SettingCategory): string {
@@ -83,17 +86,16 @@ function getIconForIntent(action: string, title: string, category: SettingCatego
 
 function getColorForCategory(category: SettingCategory): string {
   switch (category) {
-    case 'banking': return '#1DB954';
-    case 'developer': return '#FF8A00';
-    case 'privacy': return '#9B51E0';
-    case 'permissions': return '#2EC4B6';
+    case 'banking': return '#FF4500';
+    case 'developer': return '#1A1A1A';
+    case 'privacy': return '#54544E';
+    case 'permissions': return '#2D9E38';
     case 'system':
     default:
-      return '#3A86FF';
+      return '#C84310';
   }
 }
 
-// Pre-compiled static catalog outside the component to eliminate mount latency
 const STATIC_CATALOG: CatalogEntry[] = (() => {
   const list: CatalogEntry[] = [];
   const seenActions = new Set<string>();
@@ -108,6 +110,7 @@ const STATIC_CATALOG: CatalogEntry[] = (() => {
       icon: p.icon,
       accentColor: p.accentColor,
       action: p.intent.action,
+      fallbackActions: p.intent.fallbackActions,
       keywords: p.keywords,
       isPreset: true,
     });
@@ -126,6 +129,7 @@ const STATIC_CATALOG: CatalogEntry[] = (() => {
         action: d.action,
         packageName: d.packageName,
         className: d.className,
+        fallbackActions: d.fallbackActions,
         keywords: d.keywords,
         isPreset: false,
       });
@@ -141,16 +145,13 @@ export const AddCustomSettingModal: React.FC<AddCustomSettingModalProps> = ({
   onAddCustomItem,
 }) => {
   const topInset = Platform.OS === 'android' ? (RNStatusBar.currentHeight || 28) + 8 : 44;
+  const { playKeyClick } = useSound();
 
-  // Mode: 'catalog' shows search and presets; 'raw' shows only raw intent customizer
   const [viewMode, setViewMode] = useState<'catalog' | 'raw'>('catalog');
-
-  // Search & Catalog Filter State
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFilterCategory, setSelectedFilterCategory] = useState<SettingCategory>('all');
   const [showAllPresets, setShowAllPresets] = useState(false);
 
-  // Raw Intent Form State
   const [customTitle, setCustomTitle] = useState('');
   const [customDescription, setCustomDescription] = useState('');
   const [customAction, setCustomAction] = useState('android.settings.SETTINGS');
@@ -160,17 +161,27 @@ export const AddCustomSettingModal: React.FC<AddCustomSettingModalProps> = ({
   const [customAccentColor, setCustomAccentColor] = useState(ACCENT_COLORS[0]);
   const [showAdvancedFields, setShowAdvancedFields] = useState(false);
 
-  const triggerHaptic = useCallback(async () => {
-    if (Platform.OS === 'android' || Platform.OS === 'ios') {
-      try {
-        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      } catch {
-        // Ignore haptics errors
-      }
-    }
-  }, []);
+  const [inspectorEnabled, setInspectorEnabled] = useState(false);
+  const [capturedScreen, setCapturedScreen] = useState<CapturedScreen | null>(null);
 
-  // Filtered catalog based on query and category chip
+  useEffect(() => {
+    if (!visible || viewMode !== 'raw') return;
+    let mounted = true;
+    ScreenDetector.isServiceEnabled().then(enabled => {
+      if (mounted) setInspectorEnabled(enabled);
+    });
+    ScreenDetector.getLastCapturedScreen().then(screen => {
+      if (mounted && screen) setCapturedScreen(screen);
+    });
+    const sub = ScreenDetector.subscribe(screen => {
+      if (mounted) setCapturedScreen(screen);
+    });
+    return () => {
+      mounted = false;
+      sub.remove();
+    };
+  }, [visible, viewMode]);
+
   const filteredCatalog = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return STATIC_CATALOG.filter(item => {
@@ -178,46 +189,43 @@ export const AddCustomSettingModal: React.FC<AddCustomSettingModalProps> = ({
         return false;
       }
       if (!q) return true;
-      const matchTitle = item.title.toLowerCase().includes(q);
-      const matchDesc = item.shortDescription.toLowerCase().includes(q);
-      const matchAction = item.action.toLowerCase().includes(q);
-      const matchKeywords = item.keywords.some(k => k.toLowerCase().includes(q));
-      return matchTitle || matchDesc || matchAction || matchKeywords;
+      return (
+        item.title.toLowerCase().includes(q) ||
+        item.shortDescription.toLowerCase().includes(q) ||
+        item.action.toLowerCase().includes(q) ||
+        item.keywords.some(k => k.toLowerCase().includes(q))
+      );
     });
   }, [searchQuery, selectedFilterCategory]);
 
-  // Performance optimization: display initial 7 items unless searching, filtering, or "Show More" is clicked
   const displayedCatalog = useMemo(() => {
     const isFiltered = searchQuery.trim().length > 0 || selectedFilterCategory !== 'all';
-    if (isFiltered || showAllPresets) {
-      return filteredCatalog;
-    }
+    if (isFiltered || showAllPresets) return filteredCatalog;
     return filteredCatalog.slice(0, 7);
   }, [filteredCatalog, searchQuery, selectedFilterCategory, showAllPresets]);
 
-  const handleTestIntent = async (action: string, pkg?: string, cls?: string) => {
+  const handleTestIntent = useCallback(async (action: string, pkg?: string, cls?: string) => {
     if (!action.trim() && !pkg?.trim()) {
       Alert.alert('Required', 'Please enter or select an intent action to test.');
       return;
     }
-    await triggerHaptic();
-
-    const result = await launchSettingsIntent({
-      action: action.trim() || 'android.intent.action.MAIN',
-      packageName: pkg?.trim() || undefined,
-      className: cls?.trim() || undefined,
-    });
-
+    const result = await launchSettingsIntent(
+      {
+        action: action.trim() || 'android.intent.action.MAIN',
+        packageName: pkg?.trim() || undefined,
+        className: cls?.trim() || undefined,
+      },
+      { noRootFallback: true }
+    );
     if (!result.success) {
       Alert.alert(
         'Intent Test Failed',
         result.error || 'This activity could not be launched on your device skin.'
       );
     }
-  };
+  }, []);
 
-  const handleQuickAddEntry = async (entry: CatalogEntry) => {
-    await triggerHaptic();
+  const handleQuickAddEntry = useCallback((entry: CatalogEntry) => {
     const newItem: SettingItem = {
       id: `custom_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       title: entry.title,
@@ -232,14 +240,13 @@ export const AddCustomSettingModal: React.FC<AddCustomSettingModalProps> = ({
         action: entry.action,
         packageName: entry.packageName,
         className: entry.className,
-        fallbackActions: ['android.settings.SETTINGS'],
+        fallbackActions: entry.fallbackActions || ['android.settings.SETTINGS'],
       },
       keywords: [entry.title.toLowerCase(), 'custom', ...entry.keywords],
     };
-
     onAddCustomItem(newItem);
     onClose();
-  };
+  }, [onAddCustomItem, onClose]);
 
   const handleLoadIntoCustomizer = (entry: CatalogEntry) => {
     setCustomTitle(entry.title);
@@ -249,21 +256,17 @@ export const AddCustomSettingModal: React.FC<AddCustomSettingModalProps> = ({
     setCustomClass(entry.className || '');
     setCustomCategory(entry.category);
     setCustomAccentColor(entry.accentColor);
-    if (entry.packageName || entry.className) {
-      setShowAdvancedFields(true);
-    }
+    if (entry.packageName || entry.className) setShowAdvancedFields(true);
     setViewMode('raw');
   };
 
-  const handleSaveCustom = async () => {
+  const handleSaveCustom = () => {
     if (!customTitle.trim()) {
       Alert.alert('Required', 'Please enter a shortcut title.');
       return;
     }
-    await triggerHaptic();
-
     const newItem: SettingItem = {
-      id: `custom_${Date.now()}`,
+      id: `custom_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       title: customTitle.trim(),
       shortDescription: customDescription.trim() || 'Custom system shortcut',
       category: customCategory,
@@ -282,7 +285,6 @@ export const AddCustomSettingModal: React.FC<AddCustomSettingModalProps> = ({
     };
 
     onAddCustomItem(newItem);
-    // Reset custom inputs
     setCustomTitle('');
     setCustomDescription('');
     setCustomAction('android.settings.SETTINGS');
@@ -295,46 +297,61 @@ export const AddCustomSettingModal: React.FC<AddCustomSettingModalProps> = ({
   return (
     <Modal
       visible={visible}
-      animationType="fade"
+      animationType="slide"
       transparent={false}
       onRequestClose={onClose}
       statusBarTranslucent
     >
       <View style={[styles.container, { paddingTop: topInset }]}>
-        {/* Subtle decorative glow */}
-        <View style={styles.ambientGlow} />
-
-        {/* Top Header Bar */}
+        {/* Header */}
         <View style={styles.headerBar}>
-          <TouchableOpacity
-            style={styles.backButton}
+          <TactileKey
             onPress={() => {
-              if (viewMode === 'raw') {
-                setViewMode('catalog');
-              } else {
-                onClose();
-              }
+              if (viewMode === 'raw') setViewMode('catalog');
+              else onClose();
             }}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-            activeOpacity={0.7}
+            faceColor={Colors.keycap}
+            lipColor={Colors.keycapLip}
+            borderColor={Colors.keycapBorder}
+            borderRadius={8}
+            lipHeight={2}
+            surfaceStyle={styles.iconKey}
           >
-            <MaterialCommunityIcons name="arrow-left" size={22} color={Colors.textPrimary} />
-          </TouchableOpacity>
-          <View style={styles.headerTitleBox}>
-            <Text style={styles.headerTitle}>
-              {viewMode === 'raw' ? 'Custom Raw Intent' : 'Add Shortcut'}
+            <MaterialCommunityIcons name="arrow-left" size={18} color={Colors.textPrimary} />
+          </TactileKey>
+
+          <View style={styles.headerTextCol}>
+            <Text style={styles.modelLabel}>
+              {viewMode === 'raw' ? 'INTENT BUILDER' : 'PRESET CATALOG'}
             </Text>
-            <Text style={styles.headerSubtitle}>
-              {viewMode === 'raw'
-                ? 'Configure Android action & component activity'
-                : 'Search system presets or craft custom intents'}
+            <Text style={styles.headerTitle}>
+              {viewMode === 'raw' ? 'RAW INTENT' : 'ADD KEY'}
             </Text>
           </View>
+
+          <TactileKey
+            onPress={() => setViewMode(prev => (prev === 'raw' ? 'catalog' : 'raw'))}
+            faceColor={viewMode === 'raw' ? Colors.charcoal : Colors.safetyOrange}
+            lipColor={Colors.borderDark}
+            borderColor={Colors.borderDark}
+            borderRadius={8}
+            lipHeight={2}
+            surfaceStyle={styles.modeToggleFace}
+          >
+            <Text
+              style={[
+                styles.modeToggleText,
+                viewMode === 'raw' && { color: Colors.textWhite },
+              ]}
+            >
+              {viewMode === 'raw' ? 'PRESETS' : 'RAW +'}
+            </Text>
+          </TactileKey>
         </View>
 
         <KeyboardAvoidingView
           style={styles.flexOne}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
           <ScrollView
             style={styles.scrollArea}
@@ -342,226 +359,213 @@ export const AddCustomSettingModal: React.FC<AddCustomSettingModalProps> = ({
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
-            {/* VIEW MODE 1: CATALOG VIEW */}
-            {viewMode === 'catalog' && (
+            {viewMode === 'catalog' ? (
               <>
-                {/* 1. SEARCH CATALOG */}
-                <View style={styles.searchContainer}>
-                  <MaterialCommunityIcons name="magnify" size={20} color={Colors.textSecondary} style={styles.searchIcon} />
+                {/* Search Well */}
+                <View style={styles.searchWell}>
+                  <MaterialCommunityIcons name="magnify" size={18} color={Colors.textSecondary} />
                   <TextInput
                     style={styles.searchInput}
-                    placeholder="Search presets or intents (e.g. DNS, NFC, 5G)..."
+                    placeholder="Query presets (DNS, NFC, 5G)..."
                     placeholderTextColor={Colors.textMuted}
                     value={searchQuery}
                     onChangeText={setSearchQuery}
                     autoCapitalize="none"
                   />
                   {searchQuery.length > 0 && (
-                    <TouchableOpacity
-                      onPress={() => setSearchQuery('')}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    >
-                      <MaterialCommunityIcons name="close-circle" size={18} color={Colors.textMuted} />
+                    <TouchableOpacity onPress={() => setSearchQuery('')}>
+                      <MaterialCommunityIcons name="close-circle" size={16} color={Colors.textSecondary} />
                     </TouchableOpacity>
                   )}
                 </View>
 
-                {/* Category Filter Pills */}
+                {/* Filter Keycaps */}
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.filterPillsRow}
+                  contentContainerStyle={styles.chipsRow}
                 >
                   {CATEGORIES.map(cat => {
                     const isActive = selectedFilterCategory === cat.id;
                     return (
-                      <TouchableOpacity
+                      <TactileKey
                         key={cat.id}
-                        style={[styles.filterPill, isActive && styles.filterPillActive]}
                         onPress={() => setSelectedFilterCategory(cat.id)}
-                        activeOpacity={0.8}
+                        faceColor={isActive ? Colors.charcoal : Colors.keycap}
+                        lipColor={isActive ? Colors.charcoalLip : Colors.keycapLip}
+                        borderColor={isActive ? Colors.borderDark : Colors.keycapBorder}
+                        borderRadius={7}
+                        lipHeight={2}
+                        surfaceStyle={styles.chipFace}
                       >
-                        <Text style={[styles.filterPillText, isActive && styles.filterPillTextActive]}>
+                        <Text style={[styles.chipText, isActive && { color: Colors.textWhite }]}>
                           {cat.label}
                         </Text>
-                      </TouchableOpacity>
+                      </TactileKey>
                     );
                   })}
                 </ScrollView>
 
-                {/* 2. SECTION HEADER WITH RAW INTENT BUTTON ON RIGHT */}
-                <View style={styles.catalogSectionHeaderRow}>
-                  <View style={styles.headerLeftGroup}>
-                    <MaterialCommunityIcons name="view-grid-plus-outline" size={15} color={Colors.textSecondary} />
-                    <Text style={styles.sectionTitle}>SYSTEM CATALOG</Text>
-                    <View style={styles.countBadge}>
-                      <Text style={styles.countBadgeText}>{filteredCatalog.length}</Text>
-                    </View>
-                  </View>
-
-                  {/* Power User Raw Intent Switcher Button on the right */}
-                  <TouchableOpacity
-                    style={styles.rawIntentHeaderTrigger}
-                    onPress={() => {
-                      triggerHaptic();
-                      setViewMode('raw');
-                    }}
-                    activeOpacity={0.8}
-                  >
-                    <MaterialCommunityIcons name="code-tags" size={14} color="#FF8A00" />
-                    <Text style={styles.rawIntentHeaderTriggerText}>Raw Intent</Text>
-                  </TouchableOpacity>
-                </View>
-
-                {/* Empty State */}
-                {filteredCatalog.length === 0 ? (
-                  <View style={styles.emptyCard}>
-                    <MaterialCommunityIcons name="text-search" size={32} color={Colors.textMuted} />
-                    <Text style={styles.emptyTitle}>No matching preset found</Text>
-                    <Text style={styles.emptySubtitle}>
-                      No preset matches &ldquo;{searchQuery}&rdquo;. You can craft a custom intent directly:
-                    </Text>
-                    <TouchableOpacity
-                      style={styles.emptyActionBtn}
-                      onPress={() => {
-                        setCustomTitle(searchQuery);
-                        setViewMode('raw');
-                      }}
-                      activeOpacity={0.8}
-                    >
-                      <MaterialCommunityIcons name="code-tags" size={16} color="#FFFFFF" />
-                      <Text style={styles.emptyActionBtnText}>Create &ldquo;{searchQuery}&rdquo; Intent</Text>
-                    </TouchableOpacity>
-                  </View>
-                ) : (
-                  <>
-                    <View style={styles.catalogGrid}>
-                      {displayedCatalog.map(item => (
-                        <View key={item.id} style={styles.catalogCard}>
+                {/* Catalog Plate */}
+                <View style={styles.plateOuter}>
+                  <View style={styles.plateLip} />
+                  <View style={styles.plate}>
+                    {displayedCatalog.length > 0 ? (
+                      displayedCatalog.map((entry, idx) => (
+                        <View
+                          key={entry.id}
+                          style={[
+                            styles.catalogRow,
+                            idx < displayedCatalog.length - 1 && styles.rowBorder,
+                          ]}
+                        >
                           <TouchableOpacity
-                            style={styles.catalogMainTouch}
-                            onPress={() => handleLoadIntoCustomizer(item)}
+                            style={styles.catalogRowMain}
+                            onPress={() => {
+                              playKeyClick();
+                              handleLoadIntoCustomizer(entry);
+                            }}
                             activeOpacity={0.7}
                           >
-                            <View style={[styles.catalogIconBox, { backgroundColor: `${item.accentColor}16` }]}>
-                              <MaterialCommunityIcons name={item.icon as any} size={20} color={item.accentColor} />
-                            </View>
-
-                            <View style={styles.catalogTextBox}>
-                              <View style={styles.catalogTitleRow}>
-                                <Text style={styles.catalogTitle} numberOfLines={1}>
-                                  {item.title}
-                                </Text>
-                                {item.isPreset && (
-                                  <View style={styles.presetTag}>
-                                    <Text style={styles.presetTagText}>PRESET</Text>
-                                  </View>
-                                )}
-                              </View>
-                              <Text style={styles.catalogDesc} numberOfLines={1}>
-                                {item.shortDescription}
+                            <MaterialCommunityIcons
+                              name={entry.icon as any}
+                              size={18}
+                              color={idx === 0 ? Colors.safetyOrange : Colors.textPrimary}
+                            />
+                            <View style={{ flex: 1 }}>
+                              <Text style={styles.catalogTitle} numberOfLines={1}>
+                                {entry.title}
                               </Text>
-                              <Text style={styles.catalogAction} numberOfLines={1}>
-                                {item.action}
+                              <Text style={styles.catalogSub} numberOfLines={1}>
+                                {entry.action.replace('android.settings.', '')}
                               </Text>
                             </View>
                           </TouchableOpacity>
-
-                          {/* Quick Action Buttons */}
-                          <View style={styles.catalogActionRow}>
-                            <TouchableOpacity
-                              style={styles.testBtn}
-                              onPress={() => handleTestIntent(item.action, item.packageName, item.className)}
-                              activeOpacity={0.7}
-                            >
-                              <MaterialCommunityIcons name="play" size={13} color={Colors.emerald} />
-                              <Text style={styles.testBtnText}>Test</Text>
-                            </TouchableOpacity>
-
-                            <TouchableOpacity
-                              style={styles.addBtn}
-                              onPress={() => handleQuickAddEntry(item)}
-                              activeOpacity={0.8}
-                            >
-                              <MaterialCommunityIcons name="plus" size={15} color="#FFFFFF" />
-                              <Text style={styles.addBtnText}>Add</Text>
-                            </TouchableOpacity>
-                          </View>
+                          <TactileKey
+                            onPress={() => handleQuickAddEntry(entry)}
+                            faceColor={Colors.charcoal}
+                            lipColor={Colors.charcoalLip}
+                            borderColor={Colors.borderDark}
+                            borderRadius={6}
+                            lipHeight={2}
+                            surfaceStyle={styles.addBtnFace}
+                          >
+                            <Text style={styles.addBtnText}>ADD +</Text>
+                          </TactileKey>
                         </View>
-                      ))}
-                    </View>
-
-                    {/* Show More Presets Button (when initial 7 is active) */}
-                    {!showAllPresets &&
-                      filteredCatalog.length > 7 &&
-                      searchQuery.trim().length === 0 &&
-                      selectedFilterCategory === 'all' && (
-                        <TouchableOpacity
-                          style={styles.showMoreButton}
-                          onPress={() => {
-                            triggerHaptic();
-                            setShowAllPresets(true);
-                          }}
-                          activeOpacity={0.8}
-                        >
-                          <Text style={styles.showMoreButtonText}>
-                            Show {filteredCatalog.length - 7} More System Presets
-                          </Text>
-                          <MaterialCommunityIcons name="chevron-down" size={18} color={Colors.textSecondary} />
-                        </TouchableOpacity>
-                      )}
-                  </>
-                )}
-              </>
-            )}
-
-            {/* VIEW MODE 2: RAW INTENT FOR POWER USERS (PRESETS HIDDEN) */}
-            {viewMode === 'raw' && (
-              <View style={styles.rawFormCard}>
-                <View style={styles.rawFormHeader}>
-                  <View style={styles.rawFormHeaderLeft}>
-                    <View style={styles.rawFormIconBox}>
-                      <MaterialCommunityIcons name="code-tags" size={18} color="#FF8A00" />
-                    </View>
-                    <View>
-                      <View style={styles.rawFormTitleRow}>
-                        <Text style={styles.rawFormTitle}>Enter Raw Intent</Text>
-                        <View style={styles.powerUserBadge}>
-                          <Text style={styles.powerUserBadgeText}>POWER USER</Text>
-                        </View>
+                      ))
+                    ) : (
+                      <View style={styles.emptyBox}>
+                        <Text style={styles.emptyText}>NO MATCHING PRESETS</Text>
                       </View>
-                      <Text style={styles.rawFormSubtitle}>
-                        Direct Android action, package, class or component activity
-                      </Text>
-                    </View>
+                    )}
                   </View>
-
-                  <TouchableOpacity
-                    style={styles.backToPresetsBtn}
-                    onPress={() => setViewMode('catalog')}
-                    activeOpacity={0.8}
-                  >
-                    <MaterialCommunityIcons name="format-list-bulleted" size={14} color={Colors.textSecondary} />
-                    <Text style={styles.backToPresetsText}>Presets</Text>
-                  </TouchableOpacity>
                 </View>
 
-                <View style={styles.rawFormBody}>
-                  {/* Shortcut Name */}
-                  <Text style={styles.formLabel}>Shortcut Title *</Text>
+                {!searchQuery.trim() &&
+                  selectedFilterCategory === 'all' &&
+                  filteredCatalog.length > 7 && (
+                    <TactileKey
+                      style={{ marginTop: 12 }}
+                      onPress={() => setShowAllPresets(prev => !prev)}
+                      faceColor={Colors.keycap}
+                      lipColor={Colors.keycapLip}
+                      borderColor={Colors.keycapBorder}
+                      borderRadius={10}
+                      lipHeight={2}
+                      surfaceStyle={styles.expandBtnFace}
+                    >
+                      <Text style={styles.expandBtnText}>
+                        {showAllPresets
+                          ? 'SHOW LESS ▲'
+                          : `SHOW ALL ${filteredCatalog.length} PRESETS ▼`}
+                      </Text>
+                    </TactileKey>
+                  )}
+              </>
+            ) : (
+              <>
+                {/* Screen Inspector Auto-Capture Card */}
+                <View style={styles.inspectorTray}>
+                  <View style={styles.inspectorHeader}>
+                    <View
+                      style={[
+                        styles.ledDot,
+                        { backgroundColor: inspectorEnabled ? Colors.ledGreen : Colors.safetyOrange },
+                      ]}
+                    />
+                    <Text style={styles.inspectorTitle}>
+                      INSPECTOR: {inspectorEnabled ? 'ACTIVE' : 'OFFLINE'}
+                    </Text>
+                    {!inspectorEnabled && (
+                      <TactileKey
+                        onPress={() => launchSettingsIntent({ action: 'android.settings.ACCESSIBILITY_SETTINGS' })}
+                        faceColor={Colors.charcoal}
+                        lipColor={Colors.charcoalLip}
+                        borderColor={Colors.borderDark}
+                        borderRadius={6}
+                        lipHeight={2}
+                        surfaceStyle={styles.smallKeyFace}
+                      >
+                        <Text style={[styles.smallKeyText, { color: Colors.textWhite }]}>ENABLE</Text>
+                      </TactileKey>
+                    )}
+                  </View>
+                  {capturedScreen ? (
+                    <View style={styles.inspectorCaptureRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.inspectorPkg} numberOfLines={1}>
+                          {capturedScreen.packageName}
+                        </Text>
+                        <Text style={styles.inspectorCls} numberOfLines={1}>
+                          {capturedScreen.className}
+                        </Text>
+                      </View>
+                      <TactileKey
+                        onPress={() => {
+                          setCustomPackage(capturedScreen.packageName);
+                          setCustomClass(capturedScreen.className);
+                          setCustomAction('android.intent.action.MAIN');
+                          setShowAdvancedFields(true);
+                          if (!customTitle.trim()) {
+                            const rawName = capturedScreen.className.split('.').pop() || 'Captured';
+                            setCustomTitle(rawName.replace(/Activity$|Fragment$/, ''));
+                          }
+                        }}
+                        faceColor={Colors.safetyOrange}
+                        lipColor={Colors.borderDark}
+                        borderColor={Colors.borderDark}
+                        borderRadius={6}
+                        lipHeight={2}
+                        surfaceStyle={styles.smallKeyFace}
+                      >
+                        <Text style={styles.smallKeyText}>USE</Text>
+                      </TactileKey>
+                    </View>
+                  ) : (
+                    <Text style={styles.inspectorHint}>
+                      {inspectorEnabled
+                        ? 'Open any Settings sub-screen, then return here to auto-fill its activity.'
+                        : 'Enable Redirect Screen Inspector in Accessibility to capture hidden pages.'}
+                    </Text>
+                  )}
+                </View>
+
+                {/* Form Tray */}
+                <View style={styles.tray}>
+                  <Text style={styles.formLabel}>SHORTCUT TITLE *</Text>
                   <TextInput
                     style={styles.formInput}
-                    placeholder="e.g. Private DNS, 5G Mode, Wi-Fi..."
+                    placeholder="e.g. 5G Mode, Private DNS..."
                     placeholderTextColor={Colors.textMuted}
                     value={customTitle}
                     onChangeText={setCustomTitle}
                   />
 
-                  {/* Intent Action */}
-                  <Text style={styles.formLabel}>Android Intent Action *</Text>
+                  <Text style={styles.formLabel}>INTENT ACTION *</Text>
                   <TextInput
                     style={styles.formInputMono}
-                    placeholder="e.g. android.settings.SETTINGS"
+                    placeholder="android.settings.SETTINGS"
                     placeholderTextColor={Colors.textMuted}
                     value={customAction}
                     onChangeText={setCustomAction}
@@ -569,140 +573,138 @@ export const AddCustomSettingModal: React.FC<AddCustomSettingModalProps> = ({
                     autoCorrect={false}
                   />
 
-                  {/* Quick Pick Action Chips */}
-                  <Text style={styles.formHint}>Popular Actions Quick-Fill:</Text>
-                  <View style={styles.quickActionPillsWrap}>
-                    {POPULAR_INTENT_ACTIONS.map((item, idx) => (
-                      <TouchableOpacity
-                        key={idx}
-                        style={styles.quickActionPill}
+                  <View style={styles.quickChipsRow}>
+                    {POPULAR_INTENT_ACTIONS.map(item => (
+                      <TactileKey
+                        key={item.action}
                         onPress={() => {
                           setCustomAction(item.action);
-                          if (!customTitle) setCustomTitle(item.label);
+                          if (!customTitle.trim()) setCustomTitle(item.label);
                         }}
+                        faceColor={Colors.keycap}
+                        lipColor={Colors.keycapLip}
+                        borderColor={Colors.keycapBorder}
+                        borderRadius={6}
+                        lipHeight={2}
+                        surfaceStyle={styles.quickChipFace}
                       >
-                        <Text style={styles.quickActionPillText}>{item.label}</Text>
-                      </TouchableOpacity>
+                        <Text style={styles.quickChipText}>{item.label}</Text>
+                      </TactileKey>
                     ))}
                   </View>
 
-                  {/* Category Picker */}
-                  <Text style={styles.formLabel}>Category</Text>
-                  <View style={styles.categoryPillsWrap}>
-                    {CATEGORIES.filter(c => c.id !== 'all').map(cat => (
-                      <TouchableOpacity
-                        key={cat.id}
-                        style={[
-                          styles.categoryChoice,
-                          customCategory === cat.id && styles.categoryChoiceActive,
-                        ]}
-                        onPress={() => setCustomCategory(cat.id)}
-                      >
-                        <Text
-                          style={[
-                            styles.categoryChoiceText,
-                            customCategory === cat.id && styles.categoryChoiceTextActive,
-                          ]}
+                  <Text style={styles.formLabel}>CATEGORY</Text>
+                  <View style={styles.quickChipsRow}>
+                    {CATEGORIES.filter(c => c.id !== 'all').map(cat => {
+                      const isActive = customCategory === cat.id;
+                      return (
+                        <TactileKey
+                          key={cat.id}
+                          onPress={() => setCustomCategory(cat.id)}
+                          faceColor={isActive ? Colors.charcoal : Colors.keycap}
+                          lipColor={isActive ? Colors.charcoalLip : Colors.keycapLip}
+                          borderColor={isActive ? Colors.borderDark : Colors.keycapBorder}
+                          borderRadius={6}
+                          lipHeight={2}
+                          surfaceStyle={styles.quickChipFace}
                         >
-                          {cat.label}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
+                          <Text style={[styles.quickChipText, isActive && { color: Colors.textWhite }]}>
+                            {cat.label}
+                          </Text>
+                        </TactileKey>
+                      );
+                    })}
                   </View>
 
-                  {/* Accent Color Picker */}
-                  <Text style={styles.formLabel}>Accent Color</Text>
+                  <Text style={styles.formLabel}>ACCENT</Text>
                   <View style={styles.colorsRow}>
                     {ACCENT_COLORS.map(c => (
                       <TouchableOpacity
                         key={c}
                         style={[
-                          styles.colorCircle,
+                          styles.colorDot,
                           { backgroundColor: c },
-                          customAccentColor === c && styles.colorCircleActive,
+                          customAccentColor === c && styles.colorDotActive,
                         ]}
-                        onPress={() => setCustomAccentColor(c)}
-                      >
-                        {customAccentColor === c && (
-                          <MaterialCommunityIcons name="check" size={14} color="#FFFFFF" />
-                        )}
-                      </TouchableOpacity>
+                        onPress={() => {
+                          playKeyClick();
+                          setCustomAccentColor(c);
+                        }}
+                      />
                     ))}
                   </View>
 
-                  {/* Optional Description */}
-                  <Text style={styles.formLabel}>Description (Optional)</Text>
-                  <TextInput
-                    style={styles.formInput}
-                    placeholder="Short summary of this shortcut"
-                    placeholderTextColor={Colors.textMuted}
-                    value={customDescription}
-                    onChangeText={setCustomDescription}
-                  />
-
-                  {/* Toggle Advanced Component Fields */}
                   <TouchableOpacity
-                    style={styles.advancedToggle}
-                    onPress={() => setShowAdvancedFields(prev => !prev)}
+                    style={styles.advToggle}
+                    onPress={() => {
+                      playKeyClick();
+                      setShowAdvancedFields(prev => !prev);
+                    }}
                   >
                     <MaterialCommunityIcons
-                      name={showAdvancedFields ? 'minus-box-outline' : 'plus-box-outline'}
+                      name={showAdvancedFields ? 'chevron-up' : 'chevron-down'}
                       size={16}
                       color={Colors.textSecondary}
                     />
-                    <Text style={styles.advancedToggleText}>
-                      {showAdvancedFields ? 'Hide OEM Component Options' : 'Show OEM Package & Class Name'}
+                    <Text style={styles.advToggleText}>
+                      PACKAGE / CLASS COMPONENT
                     </Text>
                   </TouchableOpacity>
 
                   {showAdvancedFields && (
-                    <View style={styles.advancedFieldsBox}>
-                      <Text style={styles.formLabel}>Package Name (Optional)</Text>
+                    <View style={styles.advBox}>
+                      <Text style={styles.formLabel}>PACKAGE NAME</Text>
                       <TextInput
                         style={styles.formInputMono}
-                        placeholder="e.g. com.android.settings"
+                        placeholder="com.android.settings"
                         placeholderTextColor={Colors.textMuted}
                         value={customPackage}
                         onChangeText={setCustomPackage}
                         autoCapitalize="none"
-                        autoCorrect={false}
                       />
-
-                      <Text style={styles.formLabel}>Activity Class (Optional)</Text>
+                      <Text style={styles.formLabel}>CLASS NAME</Text>
                       <TextInput
                         style={styles.formInputMono}
-                        placeholder="e.g. com.android.settings.SubSettings"
+                        placeholder="com.android.settings.SubSettings"
                         placeholderTextColor={Colors.textMuted}
                         value={customClass}
                         onChangeText={setCustomClass}
                         autoCapitalize="none"
-                        autoCorrect={false}
                       />
                     </View>
                   )}
 
-                  {/* Action Buttons: Test & Save */}
-                  <View style={styles.formActionsRow}>
-                    <TouchableOpacity
-                      style={styles.formTestBtn}
+                  <View style={styles.formActions}>
+                    <TactileKey
+                      style={{ flex: 1 }}
                       onPress={() => handleTestIntent(customAction, customPackage, customClass)}
-                      activeOpacity={0.7}
+                      faceColor={Colors.keycap}
+                      lipColor={Colors.keycapLip}
+                      borderColor={Colors.borderDark}
+                      borderRadius={9}
+                      lipHeight={3}
+                      surfaceStyle={styles.actionBtnFace}
                     >
-                      <MaterialCommunityIcons name="play-outline" size={16} color={Colors.emerald} />
-                      <Text style={styles.formTestBtnText}>Test Intent</Text>
-                    </TouchableOpacity>
+                      <Text style={styles.actionBtnDarkText}>TEST ROUTE</Text>
+                    </TactileKey>
 
-                    <TouchableOpacity
-                      style={styles.formSaveBtn}
+                    <TactileKey
+                      style={{ flex: 1 }}
                       onPress={handleSaveCustom}
-                      activeOpacity={0.85}
+                      faceColor={Colors.safetyOrange}
+                      lipColor={Colors.borderDark}
+                      borderColor={Colors.borderDark}
+                      borderWidth={1.5}
+                      borderRadius={9}
+                      lipHeight={3}
+                      haptic="medium"
+                      surfaceStyle={styles.actionBtnFace}
                     >
-                      <MaterialCommunityIcons name="check" size={16} color="#FFFFFF" />
-                      <Text style={styles.formSaveBtnText}>Save Shortcut</Text>
-                    </TouchableOpacity>
+                      <Text style={styles.actionBtnDarkText}>SAVE KEY →</Text>
+                    </TactileKey>
                   </View>
                 </View>
-              </View>
+              </>
             )}
           </ScrollView>
         </KeyboardAvoidingView>
@@ -714,563 +716,327 @@ export const AddCustomSettingModal: React.FC<AddCustomSettingModalProps> = ({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F6F8FA',
-    position: 'relative',
+    backgroundColor: Colors.canvas,
   },
-  ambientGlow: {
-    position: 'absolute',
-    top: -50,
-    right: -40,
-    width: 240,
-    height: 240,
-    borderRadius: 120,
-    backgroundColor: 'rgba(255, 255, 255, 0.7)',
-  },
+  flexOne: { flex: 1 },
   headerBar: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-end',
+    gap: 10,
     paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingTop: 8,
+    paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(0, 0, 0, 0.05)',
-    backgroundColor: '#FFFFFF',
+    borderBottomColor: Colors.divider,
+    backgroundColor: Colors.canvas,
   },
-  backButton: {
-    padding: 6,
-    marginRight: 10,
-    borderRadius: 4,
+  iconKey: {
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  headerTitleBox: {
+  headerTextCol: {
     flex: 1,
+  },
+  modelLabel: {
+    fontFamily: Fonts.mono,
+    fontSize: 9,
+    color: Colors.textSecondary,
+    letterSpacing: 1.1,
   },
   headerTitle: {
-    fontSize: 18,
-    fontWeight: '900',
+    fontFamily: Fonts.display,
+    fontSize: 17,
     color: Colors.textPrimary,
-    letterSpacing: -0.3,
-  },
-  headerSubtitle: {
-    fontSize: 12,
-    color: Colors.textSecondary,
-    fontWeight: '500',
     marginTop: 1,
   },
-  flexOne: {
-    flex: 1,
+  modeToggleFace: {
+    paddingHorizontal: 10,
+    paddingVertical: 8,
   },
-  scrollArea: {
-    flex: 1,
+  modeToggleText: {
+    fontFamily: Fonts.monoBold,
+    fontSize: 9.5,
+    color: Colors.borderDark,
+    letterSpacing: 0.4,
   },
+  scrollArea: { flex: 1 },
   scrollContent: {
     paddingHorizontal: 16,
-    paddingTop: 12,
+    paddingTop: 14,
     paddingBottom: 40,
   },
-
-  // Search input
-  searchContainer: {
+  searchWell: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: Colors.searchWell,
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: 'rgba(0, 0, 0, 0.08)',
-    borderRadius: 4,
+    borderColor: Colors.keycapBorder,
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    height: 44,
+    gap: 8,
     marginBottom: 10,
-    shadowColor: '#000',
-    shadowOpacity: 0.02,
-    shadowOffset: { width: 0, height: 1 },
-    shadowRadius: 2,
-    elevation: 1,
-  },
-  searchIcon: {
-    marginRight: 8,
   },
   searchInput: {
     flex: 1,
-    fontSize: 13,
+    fontFamily: Fonts.sans,
+    fontSize: 13.5,
     color: Colors.textPrimary,
-    fontWeight: '500',
-    padding: 0,
+    paddingVertical: 0,
   },
-
-  // Filter Chips Row
-  filterPillsRow: {
-    flexDirection: 'row',
-    paddingBottom: 14,
-    gap: 6,
+  chipsRow: {
+    gap: 7,
+    paddingBottom: 12,
   },
-  filterPill: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: 'rgba(0, 0, 0, 0.08)',
-    paddingHorizontal: 12,
+  chipFace: {
+    paddingHorizontal: 11,
     paddingVertical: 6,
-    borderRadius: 2,
   },
-  filterPillActive: {
-    backgroundColor: Colors.textPrimary,
-    borderColor: Colors.textPrimary,
-  },
-  filterPillText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: Colors.textSecondary,
-  },
-  filterPillTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-  },
-
-  // Section Header with Raw Intent Trigger
-  catalogSectionHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 10,
-  },
-  headerLeftGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  sectionTitle: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: Colors.textSecondary,
-    letterSpacing: 0.6,
-  },
-  countBadge: {
-    backgroundColor: 'rgba(0, 0, 0, 0.06)',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 2,
-  },
-  countBadgeText: {
-    fontSize: 10,
-    fontWeight: '800',
+  chipText: {
+    fontFamily: Fonts.monoBold,
+    fontSize: 9.5,
     color: Colors.textPrimary,
+    letterSpacing: 0.4,
   },
-  rawIntentHeaderTrigger: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(255, 138, 0, 0.1)',
+  plateOuter: {
+    paddingBottom: 3,
+    position: 'relative',
+  },
+  plateLip: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 3,
+    bottom: 0,
+    borderRadius: 14,
+    backgroundColor: Colors.keycapLip,
     borderWidth: 1,
-    borderColor: 'rgba(255, 138, 0, 0.25)',
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 3,
-    gap: 4,
+    borderColor: Colors.keycapBorder,
   },
-  rawIntentHeaderTriggerText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#D97706',
-  },
-
-  // Empty State
-  emptyCard: {
-    backgroundColor: '#FFFFFF',
+  plate: {
+    backgroundColor: Colors.keycap,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: 'rgba(0, 0, 0, 0.07)',
-    borderRadius: 4,
-    padding: 24,
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  emptyTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: Colors.textPrimary,
-    marginTop: 8,
-    marginBottom: 4,
-  },
-  emptySubtitle: {
-    fontSize: 12,
-    color: Colors.textSecondary,
-    textAlign: 'center',
-    lineHeight: 16,
-    marginBottom: 14,
-  },
-  emptyActionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: Colors.textPrimary,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 4,
-    gap: 6,
-  },
-  emptyActionBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-
-  // Catalog Cards
-  catalogGrid: {
-    gap: 8,
-    marginBottom: 12,
-  },
-  catalogCard: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: 'rgba(0, 0, 0, 0.06)',
-    borderRadius: 4,
-    padding: 12,
-    shadowColor: '#000',
-    shadowOpacity: 0.02,
-    shadowOffset: { width: 0, height: 1 },
-    shadowRadius: 2,
-    elevation: 1,
-  },
-  catalogMainTouch: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    marginBottom: 10,
-  },
-  catalogIconBox: {
-    width: 38,
-    height: 38,
-    borderRadius: 4,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: 10,
-  },
-  catalogTextBox: {
-    flex: 1,
-  },
-  catalogTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginBottom: 2,
-  },
-  catalogTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: Colors.textPrimary,
-    flexShrink: 1,
-  },
-  presetTag: {
-    backgroundColor: 'rgba(58, 134, 255, 0.1)',
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 2,
-  },
-  presetTagText: {
-    fontSize: 9,
-    fontWeight: '800',
-    color: '#3A86FF',
-  },
-  catalogDesc: {
-    fontSize: 11,
-    color: Colors.textSecondary,
-    lineHeight: 15,
-    marginBottom: 3,
-  },
-  catalogAction: {
-    fontSize: 10,
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-    color: Colors.textMuted,
-  },
-  catalogActionRow: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    alignItems: 'center',
-    gap: 8,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(0, 0, 0, 0.04)',
-    paddingTop: 8,
-  },
-  testBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(29, 185, 84, 0.08)',
-    borderWidth: 1,
-    borderColor: 'rgba(29, 185, 84, 0.25)',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 3,
-    gap: 4,
-  },
-  testBtnText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: Colors.emerald,
-  },
-  addBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: Colors.textPrimary,
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: 3,
-    gap: 4,
-  },
-  addBtnText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-
-  // Show More Button
-  showMoreButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: 'rgba(0, 0, 0, 0.08)',
-    borderRadius: 4,
-    paddingVertical: 10,
-    marginBottom: 16,
-    gap: 6,
-  },
-  showMoreButtonText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: Colors.textSecondary,
-  },
-
-  // Dedicated Raw Intent Form Card
-  rawFormCard: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: 'rgba(0, 0, 0, 0.08)',
-    borderRadius: 4,
+    borderColor: Colors.keycapBorder,
     overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOpacity: 0.03,
-    shadowOffset: { width: 0, height: 1 },
-    shadowRadius: 3,
-    elevation: 2,
-    marginBottom: 20,
   },
-  rawFormHeader: {
+  catalogRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: 14,
-    backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(0, 0, 0, 0.05)',
-  },
-  rawFormHeaderLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
     gap: 10,
   },
-  rawFormIconBox: {
-    width: 36,
-    height: 36,
-    borderRadius: 4,
-    backgroundColor: 'rgba(255, 138, 0, 0.1)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  rawFormTitleRow: {
+  catalogRowMain: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 10,
   },
-  rawFormTitle: {
-    fontSize: 14,
-    fontWeight: '800',
+  rowBorder: {
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.divider,
+  },
+  catalogTitle: {
+    fontFamily: Fonts.sansBold,
+    fontSize: 13.5,
     color: Colors.textPrimary,
   },
-  powerUserBadge: {
-    backgroundColor: 'rgba(255, 138, 0, 0.12)',
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 2,
+  catalogSub: {
+    fontFamily: Fonts.mono,
+    fontSize: 8.5,
+    color: Colors.textSecondary,
+    marginTop: 1,
   },
-  powerUserBadgeText: {
+  addBtnFace: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  addBtnText: {
+    fontFamily: Fonts.monoBold,
     fontSize: 9,
-    fontWeight: '800',
-    color: '#FF8A00',
+    color: Colors.textWhite,
+    letterSpacing: 0.4,
   },
-  rawFormSubtitle: {
-    fontSize: 11,
+  emptyBox: {
+    padding: 24,
+    alignItems: 'center',
+  },
+  emptyText: {
+    fontFamily: Fonts.mono,
+    fontSize: 10,
     color: Colors.textSecondary,
-    marginTop: 2,
   },
-  backToPresetsBtn: {
+  expandBtnFace: {
+    paddingVertical: 11,
+    alignItems: 'center',
+  },
+  expandBtnText: {
+    fontFamily: Fonts.monoBold,
+    fontSize: 10,
+    color: Colors.textPrimary,
+    letterSpacing: 0.5,
+  },
+  inspectorTray: {
+    backgroundColor: Colors.tray,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Colors.keycapBorder,
+    padding: 12,
+    marginBottom: 12,
+  },
+  inspectorHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(0, 0, 0, 0.04)',
-    borderWidth: 1,
-    borderColor: 'rgba(0, 0, 0, 0.08)',
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    borderRadius: 3,
-    gap: 4,
+    gap: 8,
+    marginBottom: 6,
   },
-  backToPresetsText: {
-    fontSize: 11,
-    fontWeight: '700',
+  ledDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  inspectorTitle: {
+    flex: 1,
+    fontFamily: Fonts.monoBold,
+    fontSize: 10,
+    color: Colors.textPrimary,
+    letterSpacing: 0.6,
+  },
+  inspectorCaptureRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  inspectorPkg: {
+    fontFamily: Fonts.monoBold,
+    fontSize: 10,
+    color: Colors.textPrimary,
+  },
+  inspectorCls: {
+    fontFamily: Fonts.mono,
+    fontSize: 9,
     color: Colors.textSecondary,
   },
-  rawFormBody: {
-    padding: 14,
-    backgroundColor: '#FAFAFB',
+  inspectorHint: {
+    fontFamily: Fonts.sans,
+    fontSize: 12,
+    color: Colors.textSecondary,
+    lineHeight: 16,
   },
-
-  // Form Fields
+  smallKeyFace: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  smallKeyText: {
+    fontFamily: Fonts.monoBold,
+    fontSize: 9,
+    color: Colors.borderDark,
+    letterSpacing: 0.4,
+  },
+  tray: {
+    backgroundColor: Colors.tray,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: Colors.keycapBorder,
+    padding: 14,
+  },
   formLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: Colors.textPrimary,
-    marginBottom: 5,
+    fontFamily: Fonts.monoBold,
+    fontSize: 9.5,
+    color: Colors.textSecondary,
+    letterSpacing: 0.7,
     marginTop: 10,
+    marginBottom: 5,
   },
   formInput: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: Colors.keycap,
+    borderRadius: 8,
     borderWidth: 1,
-    borderColor: 'rgba(0, 0, 0, 0.1)',
-    borderRadius: 4,
+    borderColor: Colors.keycapBorder,
     paddingHorizontal: 12,
-    paddingVertical: 8,
-    fontSize: 13,
+    paddingVertical: 9,
+    fontFamily: Fonts.sans,
+    fontSize: 13.5,
     color: Colors.textPrimary,
   },
   formInputMono: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: Colors.keycap,
+    borderRadius: 8,
     borderWidth: 1,
-    borderColor: 'rgba(0, 0, 0, 0.1)',
-    borderRadius: 4,
+    borderColor: Colors.keycapBorder,
     paddingHorizontal: 12,
-    paddingVertical: 8,
-    fontSize: 12,
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    paddingVertical: 9,
+    fontFamily: Fonts.mono,
+    fontSize: 11,
     color: Colors.textPrimary,
   },
-  formHint: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: Colors.textMuted,
+  quickChipsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
     marginTop: 8,
-    marginBottom: 4,
   },
-  quickActionPillsWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginBottom: 4,
+  quickChipFace: {
+    paddingHorizontal: 9,
+    paddingVertical: 5,
   },
-  quickActionPill: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: 'rgba(0, 0, 0, 0.08)',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 2,
-  },
-  quickActionPillText: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: Colors.textSecondary,
-  },
-  categoryPillsWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  categoryChoice: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: 'rgba(0, 0, 0, 0.08)',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 2,
-  },
-  categoryChoiceActive: {
-    backgroundColor: Colors.textPrimary,
-    borderColor: Colors.textPrimary,
-  },
-  categoryChoiceText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: Colors.textSecondary,
-  },
-  categoryChoiceTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '700',
+  quickChipText: {
+    fontFamily: Fonts.monoBold,
+    fontSize: 9,
+    color: Colors.textPrimary,
   },
   colorsRow: {
     flexDirection: 'row',
     gap: 10,
-    alignItems: 'center',
-    marginVertical: 4,
+    marginTop: 4,
   },
-  colorCircle: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  colorCircleActive: {
-    borderWidth: 2,
-    borderColor: Colors.textPrimary,
-  },
-  advancedToggle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 14,
-    marginBottom: 4,
-  },
-  advancedToggleText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: Colors.textSecondary,
-  },
-  advancedFieldsBox: {
-    backgroundColor: 'rgba(0, 0, 0, 0.02)',
-    padding: 10,
-    borderRadius: 4,
-    marginTop: 6,
+  colorDot: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
     borderWidth: 1,
-    borderColor: 'rgba(0, 0, 0, 0.04)',
+    borderColor: Colors.keycapBorder,
   },
-  formActionsRow: {
+  colorDotActive: {
+    borderWidth: 2.5,
+    borderColor: Colors.borderDark,
+    transform: [{ scale: 1.1 }],
+  },
+  advToggle: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
     alignItems: 'center',
+    gap: 4,
+    marginTop: 14,
+  },
+  advToggleText: {
+    fontFamily: Fonts.monoBold,
+    fontSize: 9.5,
+    color: Colors.textSecondary,
+    letterSpacing: 0.4,
+  },
+  advBox: {
+    marginTop: 4,
+    paddingTop: 4,
+    borderTopWidth: 1,
+    borderTopColor: Colors.divider,
+  },
+  formActions: {
+    flexDirection: 'row',
     gap: 10,
     marginTop: 18,
   },
-  formTestBtn: {
-    flexDirection: 'row',
+  actionBtnFace: {
+    paddingVertical: 12,
     alignItems: 'center',
-    backgroundColor: 'rgba(29, 185, 84, 0.1)',
-    borderWidth: 1,
-    borderColor: Colors.emerald,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 4,
-    gap: 6,
+    justifyContent: 'center',
   },
-  formTestBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: Colors.emerald,
-  },
-  formSaveBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: Colors.textPrimary,
-    paddingHorizontal: 16,
-    paddingVertical: 9,
-    borderRadius: 4,
-    gap: 6,
-  },
-  formSaveBtnText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#FFFFFF',
+  actionBtnDarkText: {
+    fontFamily: Fonts.monoBold,
+    fontSize: 10.5,
+    color: Colors.borderDark,
+    letterSpacing: 0.5,
   },
 });

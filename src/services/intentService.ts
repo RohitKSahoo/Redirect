@@ -8,7 +8,14 @@ export interface LaunchResult {
   error?: string;
 }
 
-export const launchSettingsIntent = async (config: IntentConfig): Promise<LaunchResult> => {
+export interface LaunchOptions {
+  noRootFallback?: boolean;
+}
+
+export const launchSettingsIntent = async (
+  config: IntentConfig,
+  options?: LaunchOptions
+): Promise<LaunchResult> => {
   if (Platform.OS !== 'android') {
     return {
       success: false,
@@ -31,8 +38,13 @@ export const launchSettingsIntent = async (config: IntentConfig): Promise<Launch
     // 2. Try Fallbacks if provided
     if (config.fallbackActions && config.fallbackActions.length > 0) {
       for (const fallbackAction of config.fallbackActions) {
+        if (fallbackAction === 'android.settings.SETTINGS' && options?.noRootFallback) {
+          continue;
+        }
         try {
-          await IntentLauncher.startActivityAsync(fallbackAction);
+          await IntentLauncher.startActivityAsync(fallbackAction, {
+            data: config.dataUri,
+          });
           return { success: true, actionUsed: fallbackAction };
         } catch (fallbackError) {
           console.warn(`[IntentService] Fallback ${fallbackAction} failed:`, fallbackError);
@@ -40,20 +52,13 @@ export const launchSettingsIntent = async (config: IntentConfig): Promise<Launch
       }
     }
 
-    // 3. Ultimate Fallback: Open Main Settings
-    try {
-      await IntentLauncher.startActivityAsync('android.settings.SETTINGS');
-      return {
-        success: true,
-        actionUsed: 'android.settings.SETTINGS',
-        error: 'Target sub-page not found on your device. Opened main Settings instead.',
-      };
-    } catch (finalError: any) {
-      return {
-        success: false,
-        actionUsed: config.action,
-        error: finalError?.message || 'Failed to open settings.',
-      };
-    }
+    // 3. Surface failure so IntentErrorModal (with "Open Main Settings") or test alert can inform the user
+    return {
+      success: false,
+      actionUsed: config.action,
+      error:
+        primaryError?.message ||
+        'Target screen is unavailable or restricted on your device skin.',
+    };
   }
 };

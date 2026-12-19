@@ -1,5 +1,6 @@
 package com.redirect.settings
 
+import android.provider.Settings
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -20,7 +21,21 @@ class ScreenDetectorModule(private val reactContext: ReactApplicationContext) :
 
     @ReactMethod
     fun isServiceEnabled(promise: Promise) {
-        promise.resolve(ScreenDetectorService.isServiceRunning)
+        if (ScreenDetectorService.isServiceRunning) {
+            promise.resolve(true)
+            return
+        }
+        try {
+            val enabledServices = Settings.Secure.getString(
+                reactContext.contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ) ?: ""
+            val expectedShort = "${reactContext.packageName}/.ScreenDetectorService"
+            val expectedFull = "${reactContext.packageName}/${ScreenDetectorService::class.java.name}"
+            promise.resolve(enabledServices.contains(expectedShort) || enabledServices.contains(expectedFull))
+        } catch (_: Exception) {
+            promise.resolve(false)
+        }
     }
 
     @ReactMethod
